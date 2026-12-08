@@ -506,13 +506,21 @@ navItems.forEach(item => {
                 supabase.from('categories').select('id', {count:'exact',head:true}),
                 supabase.from('nominations').select('id', {count:'exact',head:true}).eq('status','verified'),
                 supabase.from('nominations').select('id', {count:'exact',head:true}).eq('status','pending'),
-                supabase.from('settings').select('key,value').eq('key','voting_open').maybeSingle()
+                supabase.from('settings').select('key,value').in('key',['voting_open','voting_start_time','voting_close_time','voting_control_mode'])
             ]);
             const failed=[n,c,verified,pending,setting].find(result=>result.error); if(failed)throw failed.error;
             setText('stat-total-nominations',n.count??0); setText('stat-categories',c.count??0);
             // Count pending records by their actual status; do not infer them as total minus verified.
             setText('stat-verified',verified.count??0); setText('stat-pending',pending.count??0);
-            const open=String(setting.data?.value).toLowerCase()==='true';
+            const settingMap = new Map((setting.data || []).map(item => [item.key, item.value]));
+            const enabled = String(settingMap.get('voting_open')).toLowerCase() === 'true';
+            const mode = settingMap.get('voting_control_mode') === 'scheduled' ? 'scheduled' : 'manual';
+            const starts = Date.parse(settingMap.get('voting_start_time') || '');
+            const closes = Date.parse(settingMap.get('voting_close_time') || '');
+            const validSchedule = Number.isFinite(starts) && Number.isFinite(closes) && starts < closes;
+            const open = mode === 'scheduled'
+                ? enabled && validSchedule && Date.now() >= starts && Date.now() < closes
+                : enabled;
             setText('stat-voting-status',open?'Open':'Closed'); setText('portal-status',open?'Open':'Closed');
             setText('db-status','Connected');
         } catch(error) {
@@ -1333,6 +1341,8 @@ async function loadVoting() {
                 }
                 scheduleButton.disabled = true;
                 try {
+                    await updateSetting('voting_open', 'false');
+                    isOpen = false;
                     startAt = await updateSetting('voting_start_time', nextStart);
                     closeAt = await updateSetting('voting_close_time', nextClose);
                     await updateSetting('voting_open', 'true');
