@@ -1292,13 +1292,8 @@ async function loadVoting() {
         };
 
         const setVoting = async nextOpen => {
-            if (nextOpen && (!startAt || !closeAt || !Number.isFinite(Date.parse(startAt)) ||
-                !Number.isFinite(Date.parse(closeAt)) || Date.parse(startAt) >= Date.parse(closeAt))) {
-                window.alert('Save a valid voting schedule before enabling voting.');
-                return;
-            }
             if (!window.confirm(nextOpen
-                ? 'Enable the manual voting switch? The database will still block ballots outside the saved schedule.'
+                ? 'Open public voting immediately? This manual opening works even when no schedule is configured.'
                 : 'Close public voting now? New ballots will be blocked immediately.')) return;
             [openButton, closeButton].forEach(button => { if (button) button.disabled = true; });
             if (bannerText) bannerText.textContent = nextOpen ? 'Enabling voting…' : 'Closing voting…';
