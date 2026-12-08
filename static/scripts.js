@@ -1303,8 +1303,14 @@ async function loadVoting() {
             [openButton, closeButton].forEach(button => { if (button) button.disabled = true; });
             if (bannerText) bannerText.textContent = nextOpen ? 'Enabling voting…' : 'Closing voting…';
             try {
-                await updateSetting('voting_control_mode', 'manual');
-                await updateSetting('voting_open', nextOpen ? 'true' : 'false');
+                if (nextOpen) {
+                    await updateSetting('voting_control_mode', 'manual');
+                    await updateSetting('voting_open', 'true');
+                } else {
+                    // Close first while any scheduled mode is still active, avoiding an open gap.
+                    await updateSetting('voting_open', 'false');
+                    await updateSetting('voting_control_mode', 'manual');
+                }
                 controlMode = 'manual';
                 isOpen = nextOpen;
                 renderStatus(isOpen, startAt, closeAt, controlMode);
