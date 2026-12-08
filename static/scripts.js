@@ -458,38 +458,40 @@ navItems.forEach(item => {
     // Combine legacy authenticated ballots with anonymous browser ballots for admin reporting.
     // The public RPC exposes aggregate nominee counts only; no browser voter/session identifiers.
     async function fetchCombinedAdminVotingSummary() {
-        const [adminResult, publicResult] = await Promise.all([
-            supabase.rpc('get_admin_voting_summary'),
-            supabase.rpc('get_public_browser_voting_standings')
-        ]);
-        if (adminResult.error || !adminResult.data) {
-            throw adminResult.error || new Error('Administrator voting summary is unavailable.');
+        try {
+            const [adminResult, publicResult] = await Promise.all([
+                supabase.rpc('get_admin_voting_summary'),
+                supabase.rpc('get_public_browser_voting_standings')
+            ]);
+            if (adminResult.error || !adminResult.data) throw adminResult.error || new Error('Administrator voting summary is unavailable.');
+            if (publicResult.error || !publicResult.data) throw publicResult.error || new Error('Public aggregate voting standings are unavailable.');
+
+            const summary = adminResult.data;
+            const adminCounts = Array.isArray(summary.nominee_counts) ? summary.nominee_counts : [];
+            const combinedNominees = Array.isArray(publicResult.data.nominees) ? publicResult.data.nominees : [];
+            const adminById = new Map(adminCounts.map(row => [String(row.nomination_id), Number(row.vote_count || 0)]));
+            const combinedById = new Map(combinedNominees.map(row => [String(row.nomination_id), Number(row.vote_count || 0)]));
+            const adminEligibleTotal = [...adminById.entries()].reduce((total, [id, count]) => total + (combinedById.has(id) ? count : 0), 0);
+            const combinedEligibleTotal = [...combinedById.values()].reduce((total, count) => total + count, 0);
+            const browserVoteTotal = Math.max(0, combinedEligibleTotal - adminEligibleTotal);
+            const nomineeCounts = new Map(adminCounts.map(row => [String(row.nomination_id), { ...row }]));
+            combinedNominees.forEach(row => nomineeCounts.set(String(row.nomination_id), {
+                nomination_id: row.nomination_id,
+                nominee_name: row.nominee_name,
+                category: row.category,
+                vote_count: Number(row.vote_count || 0)
+            }));
+
+            return { data: {
+                ...summary,
+                total_votes: Number(summary.total_votes || 0) + browserVoteTotal,
+                nominee_counts: [...nomineeCounts.values()],
+                browser_votes_included: true,
+                unique_voters_authenticated_only: true
+            }, error: null };
+        } catch (error) {
+            return { data: null, error };
         }
-        if (publicResult.error || !publicResult.data) {
-            throw publicResult.error || new Error('Public aggregate voting standings are unavailable.');
-        }
-        const summary = adminResult.data;
-        const adminCounts = Array.isArray(summary.nominee_counts) ? summary.nominee_counts : [];
-        const combinedNominees = Array.isArray(publicResult.data.nominees) ? publicResult.data.nominees : [];
-        const adminById = new Map(adminCounts.map(row => [String(row.nomination_id), Number(row.vote_count || 0)]));
-        const combinedById = new Map(combinedNominees.map(row => [String(row.nomination_id), Number(row.vote_count || 0)]));
-        const adminEligibleTotal = [...adminById.entries()].reduce((total, [id, count]) => total + (combinedById.has(id) ? count : 0), 0);
-        const combinedEligibleTotal = [...combinedById.values()].reduce((total, count) => total + count, 0);
-        const browserVoteTotal = Math.max(0, combinedEligibleTotal - adminEligibleTotal);
-        const nomineeCounts = new Map(adminCounts.map(row => [String(row.nomination_id), { ...row }]));
-        combinedNominees.forEach(row => nomineeCounts.set(String(row.nomination_id), {
-            nomination_id: row.nomination_id,
-            nominee_name: row.nominee_name,
-            category: row.category,
-            vote_count: Number(row.vote_count || 0)
-        }));
-        return {
-            ...summary,
-            total_votes: Number(summary.total_votes || 0) + browserVoteTotal,
-            nominee_counts: [...nomineeCounts.values()],
-            browser_votes_included: true,
-            unique_voters_authenticated_only: true
-        };
     }
 
     // helper to load overview data
@@ -520,7 +522,7 @@ navItems.forEach(item => {
         }
         try {
             const summary = await fetchCombinedAdminVotingSummary();
-            setText('stat-votes', Number(summary.total_votes || 0).toLocaleString());
+            setText('stat-votes', Number(summary.data?.total_votes || 0).toLocaleString());
         } catch(error) {
             console.warn('Combined vote count is unavailable under current administrator permissions',error);
             setText('stat-votes','Restricted');
