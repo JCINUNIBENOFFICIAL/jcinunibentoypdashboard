@@ -1346,8 +1346,8 @@ async function loadVoting() {
                     isOpen = false;
                     startAt = await updateSetting('voting_start_time', nextStart);
                     closeAt = await updateSetting('voting_close_time', nextClose);
-                    await updateSetting('voting_open', 'true');
                     await updateSetting('voting_control_mode', 'scheduled');
+                    await updateSetting('voting_open', 'true');
                     isOpen = true;
                     controlMode = 'scheduled';
                     renderStatus(isOpen, startAt, closeAt, controlMode);
