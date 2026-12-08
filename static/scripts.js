@@ -455,6 +455,43 @@ navItems.forEach(item => {
         return rows;
     }
 
+    // Combine legacy authenticated ballots with anonymous browser ballots for admin reporting.
+    // The public RPC exposes aggregate nominee counts only; no browser voter/session identifiers.
+    async function fetchCombinedAdminVotingSummary() {
+        const [adminResult, publicResult] = await Promise.all([
+            supabase.rpc('get_admin_voting_summary'),
+            supabase.rpc('get_public_browser_voting_standings')
+        ]);
+        if (adminResult.error || !adminResult.data) {
+            throw adminResult.error || new Error('Administrator voting summary is unavailable.');
+        }
+        if (publicResult.error || !publicResult.data) {
+            throw publicResult.error || new Error('Public aggregate voting standings are unavailable.');
+        }
+        const summary = adminResult.data;
+        const adminCounts = Array.isArray(summary.nominee_counts) ? summary.nominee_counts : [];
+        const combinedNominees = Array.isArray(publicResult.data.nominees) ? publicResult.data.nominees : [];
+        const adminById = new Map(adminCounts.map(row => [String(row.nomination_id), Number(row.vote_count || 0)]));
+        const combinedById = new Map(combinedNominees.map(row => [String(row.nomination_id), Number(row.vote_count || 0)]));
+        const adminEligibleTotal = [...adminById.entries()].reduce((total, [id, count]) => total + (combinedById.has(id) ? count : 0), 0);
+        const combinedEligibleTotal = [...combinedById.values()].reduce((total, count) => total + count, 0);
+        const browserVoteTotal = Math.max(0, combinedEligibleTotal - adminEligibleTotal);
+        const nomineeCounts = new Map(adminCounts.map(row => [String(row.nomination_id), { ...row }]));
+        combinedNominees.forEach(row => nomineeCounts.set(String(row.nomination_id), {
+            nomination_id: row.nomination_id,
+            nominee_name: row.nominee_name,
+            category: row.category,
+            vote_count: Number(row.vote_count || 0)
+        }));
+        return {
+            ...summary,
+            total_votes: Number(summary.total_votes || 0) + browserVoteTotal,
+            nominee_counts: [...nomineeCounts.values()],
+            browser_votes_included: true,
+            unique_voters_authenticated_only: true
+        };
+    }
+
     // helper to load overview data
     async function loadOverview() {
         contentArea.innerHTML = await getViewMarkup('overview');
@@ -482,11 +519,10 @@ navItems.forEach(item => {
             setText('db-status','Connection error'); setText('portal-status','Unavailable');
         }
         try {
-            const {count,error}=await supabase.from('votes').select('id',{count:'exact',head:true});
-            if(error)throw error;
-            setText('stat-votes',count??0);
+            const summary = await fetchCombinedAdminVotingSummary();
+            setText('stat-votes', Number(summary.total_votes || 0).toLocaleString());
         } catch(error) {
-            console.warn('Vote count is unavailable under current Supabase permissions',error);
+            console.warn('Combined vote count is unavailable under current administrator permissions',error);
             setText('stat-votes','Restricted');
         }
         setText('backup-time','Not available'); setText('last-sync','Not available');
@@ -898,7 +934,7 @@ async function loadResults() {
                 .select('id, nominee_name, category, status, ready_for_voting')
                 .eq('ready_for_voting', true)),
             fetchAllRows(() => supabase.from('categories').select('name')),
-            supabase.rpc('get_admin_voting_summary')
+            fetchCombinedAdminVotingSummary()
         ]);
         if (summaryResult.error || !summaryResult.data) {
             throw new Error('Global vote totals are unavailable. The administrator-only voting summary must be deployed before rankings can be calculated.');
@@ -1307,14 +1343,17 @@ async function loadVoting() {
 
         // Use only the administrator-gated aggregate RPC. Never read vote_details or
         // treat the current voter's RLS-filtered rows as global totals.
-        const { data: summary, error: summaryError } = await supabase.rpc('get_admin_voting_summary');
+        const { data: summary, error: summaryError } = await fetchCombinedAdminVotingSummary();
         if (summaryError || !summary) {
             console.warn('Admin voting summary is not available:', summaryError);
             setStatsRestricted();
         } else {
             if (totalVotesEl) totalVotesEl.textContent = Number(summary.total_votes || 0).toLocaleString();
             if (todayVotesEl) todayVotesEl.textContent = Number(summary.votes_today || 0).toLocaleString();
-            if (uniqueVotersEl) uniqueVotersEl.textContent = Number(summary.unique_voters || 0).toLocaleString();
+            if (uniqueVotersEl) {
+                uniqueVotersEl.textContent = Number(summary.unique_voters || 0).toLocaleString();
+                uniqueVotersEl.title = 'Authenticated voter accounts only. Anonymous browser sessions are not verified unique people.';
+            }
 
             if (nomineeBody) {
                 const counts = Array.isArray(summary.nominee_counts) ? summary.nominee_counts : [];
