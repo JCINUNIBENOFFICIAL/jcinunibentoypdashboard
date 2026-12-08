@@ -1257,7 +1257,7 @@ async function loadVoting() {
     try {
         const { data: settings, error } = await supabase.from('settings')
             .select('key,value')
-            .in('key', ['voting_open', 'voting_start_time', 'voting_close_time']);
+            .in('key', ['voting_open', 'voting_start_time', 'voting_close_time', 'voting_control_mode']);
         if (error) throw error;
         const settingMap = new Map((settings || []).map(item => [item.key, item.value]));
         for (const key of ['voting_open', 'voting_start_time', 'voting_close_time']) {
@@ -1310,6 +1310,9 @@ async function loadVoting() {
 
         if (openButton) openButton.onclick = () => setVoting(true);
         if (closeButton) closeButton.onclick = () => setVoting(false);
+        // Keep the dashboard status in sync as scheduled start/end times pass.
+        clearInterval(timerInterval);
+        timerInterval = setInterval(() => renderStatus(isOpen, startAt, closeAt, controlMode), 1000);
 
         if (scheduleButton) {
             scheduleButton.disabled = false;
