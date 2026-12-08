@@ -1311,8 +1311,8 @@ async function loadVoting() {
         if (openButton) openButton.onclick = () => setVoting(true);
         if (closeButton) closeButton.onclick = () => setVoting(false);
         // Keep the dashboard status in sync as scheduled start/end times pass.
-        clearInterval(timerInterval);
-        timerInterval = setInterval(() => renderStatus(isOpen, startAt, closeAt, controlMode), 1000);
+        if (window.__votingStatusRefreshInterval) clearInterval(window.__votingStatusRefreshInterval);
+        window.__votingStatusRefreshInterval = setInterval(() => renderStatus(isOpen, startAt, closeAt, controlMode), 1000);
 
         if (scheduleButton) {
             scheduleButton.disabled = false;
