@@ -1211,31 +1211,39 @@ async function loadVoting() {
         })
         : 'Not set';
 
-    const renderStatus = (isOpen, startAt, closeAt) => {
-        const validWindow = startAt && closeAt && Number.isFinite(Date.parse(startAt)) &&
-            Number.isFinite(Date.parse(closeAt)) && Date.parse(startAt) < Date.parse(closeAt) &&
-            Date.parse(closeAt) > Date.now();
+    const renderStatus = (isEnabled, startAt, closeAt, controlMode) => {
+        const hasSchedule = startAt && closeAt && Number.isFinite(Date.parse(startAt)) &&
+            Number.isFinite(Date.parse(closeAt)) && Date.parse(startAt) < Date.parse(closeAt);
         const now = Date.now();
-        const beforeStart = validWindow && now < Date.parse(startAt);
-        const afterClose = validWindow && now >= Date.parse(closeAt);
-        if (statusBadge) statusBadge.textContent = isOpen ? 'Voting Enabled' : 'Voting Closed';
+        const beforeStart = hasSchedule && now < Date.parse(startAt);
+        const afterClose = hasSchedule && now >= Date.parse(closeAt);
+        const effectiveOpen = controlMode === 'scheduled'
+            ? Boolean(isEnabled && hasSchedule && !beforeStart && !afterClose)
+            : Boolean(isEnabled);
+        if (statusBadge) statusBadge.textContent = effectiveOpen ? 'Voting Open' : 'Voting Closed';
         if (banner) {
-            banner.style.borderLeftColor = isOpen ? '#16a34a' : '#ef4444';
-            banner.setAttribute('aria-label', isOpen ? 'Manual voting switch: ON' : 'Manual voting switch: OFF');
+            banner.style.borderLeftColor = effectiveOpen ? '#16a34a' : '#ef4444';
+            banner.setAttribute('aria-label', controlMode === 'scheduled' ? 'Scheduled voting control' : 'Manual voting control');
         }
         if (bannerText) {
-            if (!validWindow) bannerText.textContent = 'Voting is blocked until valid opening and closing times are saved. Configure the schedule, then enable the manual voting switch.';
-            else if (!isOpen) bannerText.textContent = 'The manual voting switch is OFF. Public voting remains closed.';
-            else if (beforeStart) bannerText.textContent = 'The manual switch is ON, but the database will block ballots until the scheduled opening time.';
-            else if (afterClose) bannerText.textContent = 'The scheduled closing time has passed. The database blocks new ballots even if the manual switch remains ON. Turn the switch OFF.';
-            else bannerText.textContent = 'Voting is enabled and within its scheduled window. Authenticated voters may cast one ballot per category for eligible nominees.';
+            if (controlMode === 'scheduled') {
+                if (!hasSchedule) bannerText.textContent = 'Scheduled mode has no valid schedule. Use Open Voting to open manually, or save a schedule.';
+                else if (!isEnabled) bannerText.textContent = 'Scheduled voting is disabled. Use Open Voting for an immediate manual opening.';
+                else if (beforeStart) bannerText.textContent = 'Scheduled voting is enabled and will open automatically at ' + formatLocal(startAt) + '.';
+                else if (afterClose) bannerText.textContent = 'The scheduled voting window has ended. Voting is closed.';
+                else bannerText.textContent = 'Scheduled voting is open. It will close automatically at ' + formatLocal(closeAt) + '.';
+            } else {
+                bannerText.textContent = effectiveOpen
+                    ? 'Voting is open manually. It will remain open until an administrator closes it or saves a schedule.'
+                    : 'Voting is closed manually. Open Voting works even when no schedule is configured.';
+            }
         }
-        if (openButton) openButton.disabled = isOpen || !validWindow;
-        if (closeButton) closeButton.disabled = !isOpen;
+        if (openButton) openButton.disabled = effectiveOpen;
+        if (closeButton) closeButton.disabled = !effectiveOpen;
         const timer = get('voting-timer');
         if (timer) {
             timer.textContent = formatLocal(closeAt);
-            timer.title = 'Scheduled closing time. The database enforces the opening and closing timestamps on every vote.';
+            timer.title = controlMode === 'scheduled' ? 'Scheduled closing time.' : 'Informational schedule closing time; manual mode is controlled by the Open and Close buttons.';
         }
         const startDisplay = get('voting-start-display');
         const closeDisplay = get('voting-close-display');
@@ -1259,9 +1267,10 @@ async function loadVoting() {
         let isOpen = String(settingMap.get('voting_open')).toLowerCase() === 'true';
         let startAt = settingMap.get('voting_start_time') || '';
         let closeAt = settingMap.get('voting_close_time') || '';
+        let controlMode = settingMap.get('voting_control_mode') === 'scheduled' ? 'scheduled' : 'manual';
         if (startTimeInput) startTimeInput.value = toLocalInputValue(startAt);
         if (closeTimeInput) closeTimeInput.value = toLocalInputValue(closeAt);
-        renderStatus(isOpen, startAt, closeAt);
+        renderStatus(isOpen, startAt, closeAt, controlMode);
 
         const updateSetting = async (key, value) => {
             const { data, error: updateError } = await supabase.from('settings')
@@ -1286,14 +1295,16 @@ async function loadVoting() {
             [openButton, closeButton].forEach(button => { if (button) button.disabled = true; });
             if (bannerText) bannerText.textContent = nextOpen ? 'Enabling voting…' : 'Closing voting…';
             try {
+                await updateSetting('voting_control_mode', 'manual');
                 await updateSetting('voting_open', nextOpen ? 'true' : 'false');
+                controlMode = 'manual';
                 isOpen = nextOpen;
-                renderStatus(isOpen, startAt, closeAt);
+                renderStatus(isOpen, startAt, closeAt, controlMode);
             } catch (updateError) {
                 console.error('Voting control update failed:', updateError);
                 if (bannerText) bannerText.textContent = 'Voting status was not changed. Check administrator permissions.';
                 window.alert('Could not update voting. No setting was changed.');
-                renderStatus(isOpen, startAt, closeAt);
+                renderStatus(isOpen, startAt, closeAt, controlMode);
             }
         };
 
@@ -1319,14 +1330,14 @@ async function loadVoting() {
                 }
                 scheduleButton.disabled = true;
                 try {
-                    if (isOpen) {
-                        await updateSetting('voting_open', 'false');
-                        isOpen = false;
-                    }
                     startAt = await updateSetting('voting_start_time', nextStart);
                     closeAt = await updateSetting('voting_close_time', nextClose);
-                    renderStatus(isOpen, startAt, closeAt);
-                    window.alert('Voting schedule saved. Voting remains closed until you explicitly enable the manual switch.');
+                    await updateSetting('voting_open', 'true');
+                    await updateSetting('voting_control_mode', 'scheduled');
+                    isOpen = true;
+                    controlMode = 'scheduled';
+                    renderStatus(isOpen, startAt, closeAt, controlMode);
+                    window.alert('Voting schedule saved. Voting will open and close automatically at the scheduled times.');
                 } catch (updateError) {
                     console.error('Voting schedule update failed:', updateError);
                     window.alert('The schedule could not be fully saved. The manual voting switch has been left OFF; review the saved values and try again.');
@@ -1336,7 +1347,7 @@ async function loadVoting() {
                     } catch (closeError) {
                         console.error('Could not confirm voting is closed after schedule update failure:', closeError);
                     }
-                    renderStatus(isOpen, startAt, closeAt);
+                    renderStatus(isOpen, startAt, closeAt, controlMode);
                 } finally {
                     scheduleButton.disabled = false;
                 }
