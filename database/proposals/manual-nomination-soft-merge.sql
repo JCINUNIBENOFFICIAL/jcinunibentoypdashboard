@@ -216,18 +216,22 @@ begin
     where d.id = any(p_duplicate_ids)
       and (
         pg_catalog.regexp_replace(
-          pg_catalog.lower(pg_catalog.btrim(d.nominee_name)),
+          pg_catalog.lower(pg_catalog.normalize(pg_catalog.btrim(d.nominee_name), NFKD)),
           '[^a-z0-9]', '', 'g'
         ) is distinct from pg_catalog.regexp_replace(
-          pg_catalog.lower(pg_catalog.btrim(p.nominee_name)),
+          pg_catalog.lower(pg_catalog.normalize(pg_catalog.btrim(p.nominee_name), NFKD)),
           '[^a-z0-9]', '', 'g'
         )
         or not (
           (
-            nullif(pg_catalog.lower(pg_catalog.btrim(d.nominee_email)), '') is not null
-            and nullif(pg_catalog.lower(pg_catalog.btrim(p.nominee_email)), '') is not null
-            and pg_catalog.lower(pg_catalog.btrim(d.nominee_email)) =
-                pg_catalog.lower(pg_catalog.btrim(p.nominee_email))
+            coalesce(nullif(pg_catalog.lower(pg_catalog.btrim(d.nominee_email)), ''),
+                     nullif(pg_catalog.lower(pg_catalog.btrim(d.primary_email)), '')) is not null
+            and coalesce(nullif(pg_catalog.lower(pg_catalog.btrim(p.nominee_email)), ''),
+                         nullif(pg_catalog.lower(pg_catalog.btrim(p.primary_email)), '')) is not null
+            and coalesce(nullif(pg_catalog.lower(pg_catalog.btrim(d.nominee_email)), ''),
+                         nullif(pg_catalog.lower(pg_catalog.btrim(d.primary_email)), '')) =
+                coalesce(nullif(pg_catalog.lower(pg_catalog.btrim(p.nominee_email)), ''),
+                         nullif(pg_catalog.lower(pg_catalog.btrim(p.primary_email)), ''))
           )
           or exists (
             select 1
@@ -416,7 +420,7 @@ as $$
   select primary_nominee.nominee_name, primary_nominee.category, totals.vote_count
   from vote_totals totals
   join public.nominations primary_nominee on primary_nominee.id = totals.primary_id
-  where primary.merged_into_id is null
+  where primary_nominee.merged_into_id is null
   order by primary_nominee.category, totals.vote_count desc;
 $$;
 
