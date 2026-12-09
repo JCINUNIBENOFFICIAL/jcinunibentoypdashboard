@@ -102,15 +102,17 @@
   );
 
   async function verifyAdminSession(accessToken) {
-    const response = await fetch('/api/admin/authorize', {
-      method: 'POST',
+    const { data, error } = await supabase.functions.invoke('verify-admin', {
       headers: { Authorization: 'Bearer ' + accessToken }
     });
-    const result = await response.json().catch(() => ({}));
-    if (!response.ok || !result.success) {
-      throw new Error(result.error || 'This account is not authorized for the TOYP administrator dashboard.');
+    if (error) {
+      const details = data?.error || error.message;
+      throw new Error(details || 'Unable to verify administrator access.');
     }
-    return result.profile;
+    if (!data?.success) {
+      throw new Error(data?.error || 'This account is not authorized for the TOYP administrator dashboard.');
+    }
+    return data.profile;
   }
 
   const { data: { session: existingSession } } = await supabase.auth.getSession();
