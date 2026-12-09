@@ -21,6 +21,7 @@ create table if not exists public.nomination_merge_audit (
   undone_at timestamptz,
   undone_by uuid references auth.users(id) on delete restrict,
   undo_reason text,
+  merge_reason text not null,
   constraint nomination_merge_audit_undo_fields_ck check (
     (undone_at is null and undone_by is null and undo_reason is null)
     or (undone_at is not null and undone_by is not null and length(btrim(undo_reason)) >= 10)
@@ -31,6 +32,9 @@ alter table public.nomination_merge_audit
   add column if not exists undone_at timestamptz,
   add column if not exists undone_by uuid references auth.users(id) on delete restrict,
   add column if not exists undo_reason text;
+
+alter table public.nomination_merge_audit
+  add column if not exists merge_reason text;
 
 do $$
 begin
@@ -132,7 +136,8 @@ for each row execute function public.guard_nomination_merge_link();
 
 create or replace function public.merge_nomination_records(
   p_primary_id integer,
-  p_duplicate_ids integer[]
+  p_duplicate_ids integer[],
+  p_reason text
 )
 returns integer
 language plpgsql
@@ -149,6 +154,10 @@ declare
 begin
   if v_actor is null or not public.is_toyp_nomination_admin() then
     raise exception 'Not authorised to merge nomination records' using errcode = '42501';
+  end if;
+
+  if p_reason is null or length(btrim(p_reason)) < 10 or length(btrim(p_reason)) > 1000 then
+    raise exception 'A merge reason of 10 to 1000 characters is required' using errcode = '22023';
   end if;
 
   if p_primary_id is null or p_duplicate_ids is null
@@ -211,9 +220,9 @@ begin
   end if;
 
   insert into public.nomination_merge_audit(
-    primary_nomination_id, duplicate_nomination_ids, previous_merge_state, performed_by
+    primary_nomination_id, duplicate_nomination_ids, previous_merge_state, performed_by, merge_reason
   ) values (
-    p_primary_id, p_duplicate_ids, coalesce(v_previous_state, '[]'::jsonb), v_actor
+    p_primary_id, p_duplicate_ids, coalesce(v_previous_state, '[]'::jsonb), v_actor, btrim(p_reason)
   );
 
   return v_updated;
@@ -284,7 +293,7 @@ begin
   if exists (
     select 1 from public.nomination_merge_audit later
     where later.id <> v_audit.id
-      and later.performed_at >= v_audit.performed_at
+      and later.id > v_audit.id
       and (
         later.primary_nomination_id = any(v_involved)
         or later.duplicate_nomination_ids && v_involved
@@ -322,7 +331,7 @@ begin
   select pg_catalog.pg_get_userbyid(c.relowner) into v_audit_owner
   from pg_catalog.pg_class c where c.oid = 'public.nomination_merge_audit'::regclass;
   execute pg_catalog.format(
-    'alter function public.merge_nomination_records(integer, integer[]) owner to %I',
+    'alter function public.merge_nomination_records(integer, integer[], text) owner to %I',
     v_nominations_owner
   );
   execute pg_catalog.format(
