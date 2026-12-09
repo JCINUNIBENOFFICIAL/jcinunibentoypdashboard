@@ -18,6 +18,16 @@ export default async function handler(req, res) {
   if (!auth.ok) return res.status(auth.status).json({ success: false, error: auth.error });
 
   if (req.method === 'GET') {
+    const { error: relationshipError } = await supabase
+      .from('nominations')
+      .select('id, merged_into_id')
+      .limit(1);
+    if (relationshipError) {
+      return res.status(200).json({
+        success: true, ready: false, data: [],
+        message: 'The nomination merge relationship migration is not installed.'
+      });
+    }
     const { data, error } = await supabase
       .from('nomination_merge_audit')
       .select('id, primary_nomination_id, duplicate_nomination_ids, performed_by, performed_at, merge_reason, undone_at, undone_by, undo_reason')
