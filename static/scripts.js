@@ -328,18 +328,19 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
     let authorization;
     try {
-        const response = await fetch('/api/admin/authorize', {
-            method: 'POST',
+        const { data, error } = await supabase.functions.invoke('verify-admin', {
             headers: { Authorization: 'Bearer ' + activeSession.access_token }
         });
-        authorization = await response.json();
-        if (!response.ok || !authorization.success) throw new Error(authorization.error || 'Administrator access denied.');
+        if (error) throw new Error(data?.error || error.message || 'Administrator access denied.');
+        authorization = data;
+        if (!authorization?.success) throw new Error(authorization?.error || 'Administrator access denied.');
     } catch (authError) {
+        console.error('Administrator authorization failed:', authError);
         await supabase.auth.signOut();
         window.location.replace('index.html');
         return;
     }
-    const user = { email: authorization.user.email };
+    const user = { email: authorization.user?.email };
     const profile = authorization.profile;
     currentUser.name = profile.full_name || user.email || 'Administrator';
     currentUser.role = profile.role;
