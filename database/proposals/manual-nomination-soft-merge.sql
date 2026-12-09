@@ -374,7 +374,7 @@ $$;
 
 -- All privileged routines run with the relevant table owners' rights. Their
 -- bodies independently require auth.uid() and a role in public.profiles.
-do $
+do $$
 declare v_nominations_owner name;
 begin
   select pg_catalog.pg_get_userbyid(c.relowner) into v_nominations_owner
@@ -389,7 +389,7 @@ begin
     'alter function public.undo_nomination_merge(bigint, text) owner to %I',
     v_nominations_owner
   );
-end $;
+end $$;
 
 revoke all on function public.merge_nomination_records(integer, integer[], text) from public, anon, authenticated;
 revoke all on function public.undo_nomination_merge(bigint, text) from public, anon, authenticated;
