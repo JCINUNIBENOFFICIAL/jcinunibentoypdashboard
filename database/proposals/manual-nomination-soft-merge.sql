@@ -192,18 +192,9 @@ begin
     raise exception 'Primary record does not exist, is already merged, or has no award category' using errcode = '22023';
   end if;
 
-  -- Both existing voting paths must accept the chosen primary record.
-  -- The authenticated votes trigger requires ready_for_voting; the browser
-  -- voting RPC additionally requires stage = finalist.
-  if not exists (
-    select 1 from public.nominations n
-    where n.id = p_primary_id
-      and n.ready_for_voting is true
-      and n.stage = 'finalist'
-  ) then
-    raise exception 'The primary nominee must already be approved and eligible in both voting paths'
-      using errcode = '22023';
-  end if;
+  -- Do not impose voting eligibility at merge time. The existing votes
+  -- trigger and browser-vote RPC remain authoritative for every new ballot.
+  -- Merging changes display grouping only; it never makes a nomination eligible.
 
   select pg_catalog.count(*)::integer into v_found
   from public.nominations n
