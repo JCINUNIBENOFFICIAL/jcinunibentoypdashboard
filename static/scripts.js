@@ -2649,8 +2649,12 @@ function buildPotentialDuplicatePairs(rows) {
         categoryRows.forEach((record, index) => {
             const name = normalizeNomineeName(record.nominee_name);
             const tokens = new Set(name.split(' ').filter(token => token.length > 1));
-            const keys = new Set(['initial:' + (name[0] || '')]);
-            tokens.forEach(token => keys.add('token:' + token));
+            // Avoid broad first-letter buckets: they create noisy, quadratic
+            // candidate sets for common initials. Use name prefixes and meaningful tokens.
+            if (name.length >= 4) keys.add('prefix:' + name.slice(0, 4));
+            tokens.forEach(token => {
+                if (token.length >= 3) keys.add('token:' + token);
+            });
             const email = normalizeNomineeEmail(record);
             if (email) keys.add('email:' + email);
             normalizeNomineePhone(record).forEach(phone => keys.add('phone:' + phone));
