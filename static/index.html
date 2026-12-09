@@ -101,11 +101,29 @@
     window.SUPABASE_ANON_KEY
   );
 
-  // If already logged in, go to dashboard as admin
-  const { data: { user } } = await supabase.auth.getUser();
-  if (user) {
-    localStorage.setItem('activeUserRole', 'admin');
-    window.location.href = 'dashboard.html';
+  async function getAuthorizedAdminProfile(user) {
+    if (!user) return { error: new Error('Please sign in.') };
+    const { data: profile, error } = await supabase
+      .from('profiles')
+      .select('role, full_name')
+      .eq('id', user.id)
+      .maybeSingle();
+    if (error) return { error };
+    if (!profile || !['admin', 'super-admin'].includes(profile.role)) {
+      return { error: new Error('This account is not authorized for the TOYP administrator dashboard.') };
+    }
+    return { profile, error: null };
+  }
+
+  const { data: { user: existingUser } } = await supabase.auth.getUser();
+  if (existingUser) {
+    const { error } = await getAuthorizedAdminProfile(existingUser);
+    if (!error) window.location.replace('dashboard.html');
+    else {
+      await supabase.auth.signOut();
+      document.getElementById('errorText').innerText = error.message;
+      document.getElementById('loginError').style.display = 'flex';
+    }
   }
 
   document.getElementById('loginForm').addEventListener('submit', async (e) => {
@@ -143,9 +161,18 @@
       return;
     }
 
-    // All logged in users are admins
-    localStorage.setItem('activeUserRole', 'admin');
-    window.location.href = 'dashboard.html';
+    const { error: authorizationError } = await getAuthorizedAdminProfile(data.user);
+    if (authorizationError) {
+      await supabase.auth.signOut();
+      btn.disabled = false;
+      btnText.innerText = "Sign In";
+      btnIcon.style.display = 'block';
+      loader.style.display = 'none';
+      document.getElementById('errorText').innerText = authorizationError.message;
+      errorBox.style.display = 'flex';
+      return;
+    }
+    window.location.replace('dashboard.html');
   });
 </script>
 </body>
