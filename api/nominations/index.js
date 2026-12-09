@@ -5,7 +5,7 @@ const PUBLIC_FIELDS = [
   'nominee_name', 'nominee_email', 'nominator_email', 'gender',
   'whatsapp_contact', 'other_contact', 'faculty', 'department', 'level',
   'category', 'social_media_handle', 'reason', 'nominee_phone',
-  'nominee_bio', 'profile_image', 'user_id'
+  'nominee_bio', 'profile_image'
 ];
 
 export default async function handler(req, res) {
