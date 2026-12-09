@@ -2855,7 +2855,7 @@ async function showNomineeGroupDetail(groupIndex) {
         escapeHTML(group.matchReason || '') + '. This is only a suggestion. Review every nomination carefully. Similar names alone do not establish that records belong to the same person.</p>' +
         '<p style="font-size:12px;margin:8px 0 0;">Choose one primary record and explicitly mark the duplicate record(s). No records are changed until you confirm.</p></div>' +
         '<div class="table-responsive"><table style="width:100%;min-width:1050px;border-collapse:collapse;text-align:left;">' +
-        '<thead><tr style="font-size:11px;color:var(--text-muted);"><th style="padding:10px;">PRIMARY</th><th style="padding:10px;">DUPLICATE</th><th style="padding:10px;">ID</th><th style="padding:10px;">NOMINEE</th>' +
+        '<thead><tr style="font-size:11px;color:var(--text-muted);"><th style="padding:10px;">PRIMARY</th><th style="padding:10px;"><label style="display:flex;align-items:center;gap:6px;"><input type="checkbox" id="select-all-duplicates" aria-label="Select all nominations as duplicates"> ALL DUPLICATES</label></th><th style="padding:10px;">ID</th><th style="padding:10px;">NOMINEE</th>' +
         '<th style="padding:10px;">EMAIL</th><th style="padding:10px;">PHONE</th><th style="padding:10px;">STATUS</th><th style="padding:10px;">SUBMITTED</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
         '<div style="margin-top:14px;"><label for="nomination-merge-reason" style="display:block;font-weight:600;margin-bottom:6px;">Administrator reason (required)</label>' +
         '<textarea id="nomination-merge-reason" rows="3" maxlength="1000" placeholder="Explain the evidence used to confirm these nominations belong to the same person." style="width:100%;padding:10px;border:1px solid var(--border-color);border-radius:6px;"></textarea>' +
@@ -2863,19 +2863,61 @@ async function showNomineeGroupDetail(groupIndex) {
         '<p id="merge-readiness-note" style="font-size:12px;color:var(--text-muted);margin-top:8px;">Checking database migration readiness…</p></div>';
     document.getElementById('detailsModal').style.display = 'flex';
     const mergeButton = document.querySelector('.execute-nomination-merge-btn');
+    const selectAllDuplicates = document.getElementById('select-all-duplicates');
+    const reasonInput = document.getElementById('nomination-merge-reason');
+    let mergeBackendReady = false;
+
+    const updateMergeButtonState = () => {
+        const primary = document.querySelector('input[name="merge-primary-choice"]:checked');
+        const primaryId = primary?.value;
+        const duplicateIds = Array.from(document.querySelectorAll('.merge-duplicate-choice:checked'))
+            .map(input => input.value);
+        const hasValidSelection = Boolean(primaryId) &&
+            duplicateIds.some(id => id !== primaryId) &&
+            (reasonInput?.value.trim().length || 0) >= 10;
+        mergeButton.disabled = !(mergeBackendReady && hasValidSelection);
+    };
+
+    selectAllDuplicates?.addEventListener('change', () => {
+        const primary = document.querySelector('input[name="merge-primary-choice"]:checked');
+        document.querySelectorAll('.merge-duplicate-choice').forEach(input => {
+            input.checked = selectAllDuplicates.checked && input.value !== primary?.value;
+        });
+        updateMergeButtonState();
+    });
+
+    document.querySelectorAll('input[name="merge-primary-choice"]').forEach(input => {
+        input.addEventListener('change', () => {
+            document.querySelectorAll('.merge-duplicate-choice').forEach(duplicate => {
+                if (duplicate.value === input.value) duplicate.checked = false;
+            });
+            if (selectAllDuplicates) {
+                const allDuplicates = Array.from(document.querySelectorAll('.merge-duplicate-choice'));
+                selectAllDuplicates.checked = allDuplicates.length > 0 &&
+                    allDuplicates.every(duplicate => duplicate.checked || duplicate.value === input.value);
+            }
+            updateMergeButtonState();
+        });
+    });
+    document.querySelectorAll('.merge-duplicate-choice').forEach(input =>
+        input.addEventListener('change', updateMergeButtonState));
+    reasonInput?.addEventListener('input', updateMergeButtonState);
+
     try {
         const readiness = await adminMergeRequest('GET');
         if (!readiness.ready) {
             document.getElementById('merge-readiness-note').textContent =
-                readiness.message || 'The database migration is not installed. Merge remains disabled.';
+                readiness.message || 'The merge backend/database migration is not ready. Merge remains disabled.';
         } else {
+            mergeBackendReady = true;
             document.getElementById('merge-readiness-note').textContent =
-                'Database migration is available. Review each record carefully before confirming.';
-            mergeButton.disabled = false;
+                'Merge backend is ready. Choose one primary, select duplicates, and enter a reason of at least 10 characters.';
         }
     } catch (error) {
-        document.getElementById('merge-readiness-note').textContent = error.message;
+        document.getElementById('merge-readiness-note').textContent =
+            'Merge backend unavailable: ' + error.message + ' The button will remain disabled until the secure merge service is available.';
     }
+    updateMergeButtonState();
 }
 // Legacy merge functions are intentionally retained but are not exposed or callable from the UI.
     // Helper to generate CSV (placed outside, e.g., after loadNominations)
