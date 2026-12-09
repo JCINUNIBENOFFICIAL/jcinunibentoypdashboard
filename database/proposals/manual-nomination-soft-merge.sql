@@ -415,7 +415,7 @@ as $$
   )
   select primary_nominee.nominee_name, primary_nominee.category, totals.vote_count
   from vote_totals totals
-  join public.nominations primary_nominee on primary.id = totals.primary_id
+  join public.nominations primary_nominee on primary_nominee.id = totals.primary_id
   where primary.merged_into_id is null
   order by primary_nominee.category, totals.vote_count desc;
 $$;
@@ -469,7 +469,7 @@ begin
         join public.nominations n on n.id = v2.nomination_id
         group by coalesce(n.merged_into_id, n.id), v2.category
       ) grouped
-      join public.nominations primary_nominee on primary.id = grouped.primary_id
+      join public.nominations primary_nominee on primary_nominee.id = grouped.primary_id
     ), '[]'::jsonb),
     'recent_activity', coalesce((
       select jsonb_agg(
@@ -483,7 +483,7 @@ begin
         select v3.created_at, v3.category, primary_nominee.nominee_name
         from public.votes v3
         join public.nominations n on n.id = v3.nomination_id
-        join public.nominations primary_nominee on primary.id = coalesce(n.merged_into_id, n.id)
+        join public.nominations primary_nominee on primary_nominee.id = coalesce(n.merged_into_id, n.id)
         order by v3.created_at desc
         limit 50
       ) activity
