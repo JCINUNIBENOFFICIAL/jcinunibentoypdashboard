@@ -423,6 +423,81 @@ $$;
 -- Public standings keep their existing JSON response contracts and eligibility
 -- rules. A merged duplicate is not separately displayed; its votes contribute
 -- to the primary nominee's total without changing either vote table.
+
+-- Keep administrator summary fields and authorization unchanged, but resolve
+-- each vote's nomination to the primary ID for nominee-level reporting.
+create or replace function public.get_admin_voting_summary()
+returns jsonb
+language plpgsql
+set search_path to 'pg_catalog', 'public'
+as $function$
+declare
+  result jsonb;
+begin
+  if auth.uid() is null
+     or (auth.jwt() ->> 'email') is distinct from 'admin@jcinuniben.com' then
+    raise exception 'Not authorised to view global voting statistics'
+      using errcode = '42501';
+  end if;
+
+  select jsonb_build_object(
+    'total_votes', count(*)::bigint,
+    'votes_today', count(*) filter (
+      where v.created_at >= (
+        date_trunc('day', now() at time zone 'Africa/Lagos') at time zone 'Africa/Lagos'
+      )
+      and v.created_at < (
+        (date_trunc('day', now() at time zone 'Africa/Lagos') + interval '1 day')
+        at time zone 'Africa/Lagos'
+      )
+    )::bigint,
+    'unique_voters', count(distinct v.voter_id)::bigint,
+    'nominee_counts', coalesce((
+      select jsonb_agg(
+        jsonb_build_object(
+          'nomination_id', grouped.primary_id,
+          'nominee_name', primary.nominee_name,
+          'category', grouped.category,
+          'vote_count', grouped.vote_count
+        )
+        order by grouped.category, grouped.vote_count desc, primary.nominee_name
+      )
+      from (
+        select coalesce(n.merged_into_id, n.id) primary_id,
+               v2.category, count(*)::bigint vote_count
+        from public.votes v2
+        join public.nominations n on n.id = v2.nomination_id
+        group by coalesce(n.merged_into_id, n.id), v2.category
+      ) grouped
+      join public.nominations primary on primary.id = grouped.primary_id
+    ), '[]'::jsonb),
+    'recent_activity', coalesce((
+      select jsonb_agg(
+        jsonb_build_object(
+          'created_at', activity.created_at,
+          'category', activity.category,
+          'nominee_name', activity.nominee_name
+        ) order by activity.created_at desc
+      )
+      from (
+        select v3.created_at, v3.category, primary.nominee_name
+        from public.votes v3
+        join public.nominations n on n.id = v3.nomination_id
+        join public.nominations primary on primary.id = coalesce(n.merged_into_id, n.id)
+        order by v3.created_at desc
+        limit 50
+      ) activity
+    ), '[]'::jsonb)
+  ) into result
+  from public.votes v;
+
+  return coalesce(result, jsonb_build_object(
+    'total_votes', 0, 'votes_today', 0, 'unique_voters', 0,
+    'nominee_counts', '[]'::jsonb, 'recent_activity', '[]'::jsonb
+  ));
+end;
+$function$;
+
 create or replace function public.get_public_voting_standings()
 returns jsonb
 language sql
