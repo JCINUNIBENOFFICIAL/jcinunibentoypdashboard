@@ -2698,7 +2698,7 @@ function buildPotentialDuplicatePairs(rows) {
             const exactName = leftName === rightName;
             // A name match by itself is never enough to suggest a duplicate.
             // Require both a strong supporting identifier and a meaningful name match.
-            if ((!emailMatch && !phoneMatch) || similarity < 0.84) return;
+            if ((!emailMatch && !phoneMatch) || !exactName) return;
             const reasons = [];
             if (emailMatch) reasons.push('Same nominee email');
             if (phoneMatch) reasons.push('Same phone number');
