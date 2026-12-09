@@ -19,8 +19,7 @@ document.addEventListener('click', (event) => {
     const target = event.target instanceof Element ? event.target : null;
     const blocked = target?.closest(
         '#edit-finalist-profile-btn, #save-finalist-details-btn, ' +
-        '.manual-merge-btn, #execute-manual-merge-btn, .merge-group-btn, .remove-variant-btn, ' +
-        '.execute-nomination-merge-btn, .undo-nomination-merge-btn'
+        '.manual-merge-btn, #execute-manual-merge-btn, .merge-group-btn, .remove-variant-btn'
     );
     if (!blocked) return;
     event.preventDefault();
@@ -2665,6 +2664,7 @@ function buildPotentialDuplicatePairs(rows) {
         const buckets = new Map();
         categoryRows.forEach((record, index) => {
             const name = normalizeNomineeName(record.nominee_name);
+            const keys = new Set();
             const tokens = new Set(name.split(' ').filter(token => token.length > 1));
             // Avoid broad first-letter buckets: they create noisy, quadratic
             // candidate sets for common initials. Use name prefixes and meaningful tokens.
@@ -2696,7 +2696,9 @@ function buildPotentialDuplicatePairs(rows) {
             const rightPhones = new Set(normalizeNomineePhone(right));
             const phoneMatch = leftPhones.some(phone => rightPhones.has(phone));
             const exactName = leftName === rightName;
-            if (!emailMatch && !phoneMatch && !exactName && similarity < 0.84) return;
+            // A name match by itself is never enough to suggest a duplicate.
+            // Require both a strong supporting identifier and a meaningful name match.
+            if ((!emailMatch && !phoneMatch) || similarity < 0.84) return;
             const reasons = [];
             if (emailMatch) reasons.push('Same nominee email');
             if (phoneMatch) reasons.push('Same phone number');
