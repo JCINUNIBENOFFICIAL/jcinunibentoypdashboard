@@ -72,16 +72,13 @@ alter table public.nomination_merge_audit enable row level security;
 revoke all on public.nomination_merge_audit from public, anon, authenticated;
 grant select on public.nomination_merge_audit to authenticated;
 
--- Keep the SECURITY DEFINER authorization helper in a non-exposed schema.
-create schema if not exists private;
--- Do not rewrite existing private-schema privileges: it already contains the
--- production vote-eligibility trigger function. Grant only the access needed
--- for the new administrator-only audit policy helper.
-grant usage on schema private to authenticated;
+-- Keep the administrator helper callable only by signed-in users. It lives in
+-- public because authenticated users already have API schema access; do not
+-- change usage grants on the existing private schema or its vote trigger.
 
 -- Read-only authorization helper. It answers only whether the current caller
 -- has an approved administrator role; it does not reveal profile data.
-create or replace function private.is_toyp_nomination_admin()
+create or replace function public.is_toyp_nomination_admin()
 returns boolean
 language sql
 stable
@@ -101,19 +98,19 @@ begin
   select pg_catalog.pg_get_userbyid(c.relowner) into v_owner
   from pg_catalog.pg_class c where c.oid = 'public.profiles'::regclass;
   execute pg_catalog.format(
-    'alter function private.is_toyp_nomination_admin() owner to %I', v_owner
+    'alter function public.is_toyp_nomination_admin() owner to %I', v_owner
   );
 end $$;
 
-revoke all on function private.is_toyp_nomination_admin() from public, anon;
-grant execute on function private.is_toyp_nomination_admin() to authenticated;
+revoke all on function public.is_toyp_nomination_admin() from public, anon;
+grant execute on function public.is_toyp_nomination_admin() to authenticated;
 
 drop policy if exists "TOYP administrators can read nomination merge audit"
   on public.nomination_merge_audit;
 create policy "TOYP administrators can read nomination merge audit"
   on public.nomination_merge_audit
   for select to authenticated
-  using ((select private.is_toyp_nomination_admin()));
+  using ((select public.is_toyp_nomination_admin()));
 
 -- Block direct client writes to merged_into_id. Only the database-owner context
 -- of the two audited SECURITY DEFINER routines can change the relationship.
@@ -162,7 +159,7 @@ declare
   v_updated integer;
   v_previous_state jsonb;
 begin
-  if v_actor is null or not private.is_toyp_nomination_admin() then
+  if v_actor is null or not public.is_toyp_nomination_admin() then
     raise exception 'Not authorised to merge nomination records' using errcode = '42501';
   end if;
 
@@ -311,7 +308,7 @@ declare
   v_count integer;
   v_updated integer;
 begin
-  if v_actor is null or not private.is_toyp_nomination_admin() then
+  if v_actor is null or not public.is_toyp_nomination_admin() then
     raise exception 'Not authorised to reverse nomination merges' using errcode = '42501';
   end if;
   if p_audit_id is null or p_reason is null or length(btrim(p_reason)) < 10 then
