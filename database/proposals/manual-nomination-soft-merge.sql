@@ -74,7 +74,9 @@ grant select on public.nomination_merge_audit to authenticated;
 
 -- Keep the SECURITY DEFINER authorization helper in a non-exposed schema.
 create schema if not exists private;
-revoke all on schema private from public, anon, authenticated;
+-- Do not rewrite existing private-schema privileges: it already contains the
+-- production vote-eligibility trigger function. Grant only the access needed
+-- for the new administrator-only audit policy helper.
 grant usage on schema private to authenticated;
 
 -- Read-only authorization helper. It answers only whether the current caller
@@ -236,15 +238,14 @@ begin
           '[^a-z0-9]', '', 'g'
         )
         or not (
-          (
-            coalesce(nullif(pg_catalog.lower(pg_catalog.btrim(d.nominee_email)), ''),
-                     nullif(pg_catalog.lower(pg_catalog.btrim(d.primary_email)), '')) is not null
-            and coalesce(nullif(pg_catalog.lower(pg_catalog.btrim(p.nominee_email)), ''),
-                         nullif(pg_catalog.lower(pg_catalog.btrim(p.primary_email)), '')) is not null
-            and coalesce(nullif(pg_catalog.lower(pg_catalog.btrim(d.nominee_email)), ''),
-                         nullif(pg_catalog.lower(pg_catalog.btrim(d.primary_email)), '')) =
-                coalesce(nullif(pg_catalog.lower(pg_catalog.btrim(p.nominee_email)), ''),
-                         nullif(pg_catalog.lower(pg_catalog.btrim(p.primary_email)), ''))
+          exists (
+            select 1
+            from (values (d.nominee_email), (d.primary_email)) as de(value)
+            cross join (values (p.nominee_email), (p.primary_email)) as pe(value)
+            where nullif(pg_catalog.lower(pg_catalog.btrim(de.value)), '') is not null
+              and nullif(pg_catalog.lower(pg_catalog.btrim(pe.value)), '') is not null
+              and pg_catalog.lower(pg_catalog.btrim(de.value)) =
+                  pg_catalog.lower(pg_catalog.btrim(pe.value))
           )
           or exists (
             select 1
