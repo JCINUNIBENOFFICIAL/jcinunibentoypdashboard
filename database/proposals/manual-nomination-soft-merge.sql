@@ -413,11 +413,11 @@ as $$
     join public.nominations n on n.id = v.nomination_id
     group by coalesce(n.merged_into_id, n.id), v.category
   )
-  select primary.nominee_name, primary.category, totals.vote_count
+  select primary_nominee.nominee_name, primary_nominee.category, totals.vote_count
   from vote_totals totals
-  join public.nominations primary on primary.id = totals.primary_id
+  join public.nominations primary_nominee on primary.id = totals.primary_id
   where primary.merged_into_id is null
-  order by primary.category, totals.vote_count desc;
+  order by primary_nominee.category, totals.vote_count desc;
 $$;
 
 -- Public standings keep their existing JSON response contracts and eligibility
@@ -456,11 +456,11 @@ begin
       select jsonb_agg(
         jsonb_build_object(
           'nomination_id', grouped.primary_id,
-          'nominee_name', primary.nominee_name,
+          'nominee_name', primary_nominee.nominee_name,
           'category', grouped.category,
           'vote_count', grouped.vote_count
         )
-        order by grouped.category, grouped.vote_count desc, primary.nominee_name
+        order by grouped.category, grouped.vote_count desc, primary_nominee.nominee_name
       )
       from (
         select coalesce(n.merged_into_id, n.id) primary_id,
@@ -469,7 +469,7 @@ begin
         join public.nominations n on n.id = v2.nomination_id
         group by coalesce(n.merged_into_id, n.id), v2.category
       ) grouped
-      join public.nominations primary on primary.id = grouped.primary_id
+      join public.nominations primary_nominee on primary.id = grouped.primary_id
     ), '[]'::jsonb),
     'recent_activity', coalesce((
       select jsonb_agg(
@@ -480,10 +480,10 @@ begin
         ) order by activity.created_at desc
       )
       from (
-        select v3.created_at, v3.category, primary.nominee_name
+        select v3.created_at, v3.category, primary_nominee.nominee_name
         from public.votes v3
         join public.nominations n on n.id = v3.nomination_id
-        join public.nominations primary on primary.id = coalesce(n.merged_into_id, n.id)
+        join public.nominations primary_nominee on primary.id = coalesce(n.merged_into_id, n.id)
         order by v3.created_at desc
         limit 50
       ) activity
