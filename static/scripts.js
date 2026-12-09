@@ -375,6 +375,19 @@ document.addEventListener('DOMContentLoaded', async () => {
             alert('Merge and bulk nominee identity edits are disabled. Original nomination records must remain unchanged.');
             return;
         }
+        const reviewPair = e.target.closest('.open-nominee-group-btn');
+        if (reviewPair) {
+            showNomineeGroupDetail(Number(reviewPair.dataset.group));
+            return;
+        }
+        if (e.target.closest('.back-to-groups-btn, .refresh-groups-btn')) {
+            showMultipleNominations();
+            return;
+        }
+        if (e.target.closest('.close-modal')) {
+            document.getElementById('detailsModal').style.display = 'none';
+            return;
+        }
         const banner = document.getElementById('voting-banner');
         const statusLabel = document.getElementById('v-status');
 
