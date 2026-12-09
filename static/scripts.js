@@ -2555,141 +2555,157 @@ async function sendInvitationsToFinalists() {
 
 
 
-// Read-only multiple-nomination tracking. This feature never updates nomination rows.
+// Potential duplicate detection is advisory only. It never changes nomination records.
 function normalizeNomineeName(value = '') {
-    return String(value || '').trim().toLocaleLowerCase().replace(/\s+/g, ' ');
+    return String(value || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+        .toLocaleLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
 }
-
+function normalizeNomineeEmail(record) {
+    return String(record.nominee_email || record.primary_email || '').trim().toLowerCase();
+}
+function normalizeNomineePhone(record) {
+    const values = [record.nominee_phone, record.whatsapp_contact, record.other_contact]
+        .map(value => String(value || '').replace(/\D/g, '')).filter(value => value.length >= 7);
+    return [...new Set(values.flatMap(value => value.length >= 10 ? [value, value.slice(-10)] : [value]))];
+}
+function nomineeNameSimilarity(left, right) {
+    if (!left || !right) return 0;
+    if (left === right) return 1;
+    const a = left.split(' ').filter(Boolean), b = right.split(' ').filter(Boolean);
+    const shared = a.filter(token => b.includes(token)).length;
+    const tokenScore = (2 * shared) / Math.max(1, a.length + b.length);
+    const maxLength = Math.max(left.length, right.length);
+    if (maxLength > 80) return tokenScore;
+    let previous = Array.from({ length: right.length + 1 }, (_, i) => i);
+    for (let i = 1; i <= left.length; i++) {
+        const current = [i];
+        for (let j = 1; j <= right.length; j++) current[j] = Math.min(
+            current[j - 1] + 1, previous[j] + 1,
+            previous[j - 1] + (left[i - 1] === right[j - 1] ? 0 : 1)
+        );
+        previous = current;
+    }
+    return Math.max(1 - previous[right.length] / maxLength, tokenScore);
+}
+function buildPotentialDuplicatePairs(rows) {
+    const activeRows = (rows || []).filter(record => !record.merged_into_id && record.nominee_name);
+    const byCategory = new Map();
+    activeRows.forEach(record => {
+        const category = String(record.category || '').trim();
+        if (!byCategory.has(category)) byCategory.set(category, []);
+        byCategory.get(category).push(record);
+    });
+    const pairs = new Map();
+    byCategory.forEach((categoryRows, category) => {
+        const candidates = new Map();
+        const addPair = (left, right) => {
+            if (left === right) return;
+            const a = Math.min(left, right), b = Math.max(left, right);
+            candidates.set(a + ':' + b, [a, b]);
+        };
+        const buckets = new Map();
+        categoryRows.forEach((record, index) => {
+            const name = normalizeNomineeName(record.nominee_name);
+            const tokens = new Set(name.split(' ').filter(token => token.length > 1));
+            const keys = new Set(['initial:' + (name[0] || '')]);
+            tokens.forEach(token => keys.add('token:' + token));
+            const email = normalizeNomineeEmail(record);
+            if (email) keys.add('email:' + email);
+            normalizeNomineePhone(record).forEach(phone => keys.add('phone:' + phone));
+            keys.forEach(key => {
+                if (!buckets.has(key)) buckets.set(key, []);
+                buckets.get(key).push(index);
+            });
+        });
+        buckets.forEach(indices => {
+            if (indices.length > 2500) return;
+            for (let i = 0; i < indices.length; i++)
+                for (let j = i + 1; j < indices.length; j++) addPair(indices[i], indices[j]);
+        });
+        candidates.forEach(([leftIndex, rightIndex]) => {
+            const left = categoryRows[leftIndex], right = categoryRows[rightIndex];
+            const leftName = normalizeNomineeName(left.nominee_name);
+            const rightName = normalizeNomineeName(right.nominee_name);
+            const similarity = nomineeNameSimilarity(leftName, rightName);
+            const leftEmail = normalizeNomineeEmail(left), rightEmail = normalizeNomineeEmail(right);
+            const emailMatch = Boolean(leftEmail && rightEmail && leftEmail === rightEmail);
+            const leftPhones = normalizeNomineePhone(left);
+            const rightPhones = new Set(normalizeNomineePhone(right));
+            const phoneMatch = leftPhones.some(phone => rightPhones.has(phone));
+            const exactName = leftName === rightName;
+            if (!emailMatch && !phoneMatch && !exactName && similarity < 0.84) return;
+            const reasons = [];
+            if (emailMatch) reasons.push('Same nominee email');
+            if (phoneMatch) reasons.push('Same phone number');
+            if (exactName) reasons.push('Exact normalized name');
+            else if (similarity >= 0.84) reasons.push('Similar names (' + Math.round(similarity * 100) + '%)');
+            const confidence = emailMatch || phoneMatch ? 'Strong identifier match'
+                : similarity >= 0.94 ? 'Name match — verify identity'
+                : exactName ? 'Exact name — verify identity'
+                : 'Possible name variation — verify carefully';
+            const score = emailMatch ? 100 : phoneMatch ? 98 : Math.round(similarity * 90);
+            const idKey = [Number(left.id), Number(right.id)].sort((a, b) => a - b).join(':');
+            pairs.set(idKey, {
+                display: String(left.nominee_name).trim() + ' ↔ ' + String(right.nominee_name).trim(),
+                records: [left, right], category, matchReason: reasons.join(' · '),
+                matchConfidence: confidence, matchScore: score
+            });
+        });
+    });
+    return Array.from(pairs.values()).sort((a, b) =>
+        b.matchScore - a.matchScore || a.display.localeCompare(b.display));
+}
 function showMultipleNominations() {
     const rows = window.__ALL_NOMINATIONS__ || [];
-    if (!rows.length) {
-        alert('No nomination data is loaded.');
-        return;
-    }
-
-    const groupsMap = new Map();
-    const rowsById = new Map(rows.map(record => [Number(record.id), record]));
-    rows.forEach(nomination => {
-        const linkedPrimary = nomination.merged_into_id
-            ? rowsById.get(Number(nomination.merged_into_id))
-            : null;
-        const display = String(linkedPrimary?.nominee_name || nomination.nominee_name || '').trim() || 'Unnamed nominee';
-        const key = normalizeNomineeName(display) || '__unnamed__';
-        if (!groupsMap.has(key)) {
-            groupsMap.set(key, { display, records: [] });
-        }
-        groupsMap.get(key).records.push(nomination);
-    });
-
-    const groups = Array.from(groupsMap.values())
-        .sort((a, b) => b.records.length - a.records.length || a.display.localeCompare(b.display));
+    if (!rows.length) { alert('No nomination data is loaded.'); return; }
+    const groups = buildPotentialDuplicatePairs(rows);
     window.__nomineeTrackingGroups = groups;
-
-    const html = `
-        <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:12px;">
-            <p style="margin:0; color:var(--text-muted); font-size:13px;">All nomination records are retained. Groups are based on normalized nominee names and are for identification and review only.</p>
-            <button class="view-btn refresh-groups-btn" style="font-size:12px;"><i class='bx bx-refresh'></i> Refresh</button>
-        </div>
-        <div style="max-height:480px; overflow-y:auto;">
-            ${groups.map((group, index) => {
-                const emails = new Set(group.records.map(r => String(r.nominee_email || r.primary_email || '').trim().toLowerCase()).filter(Boolean));
-                const phones = new Set(group.records.map(r => String(r.nominee_phone || r.whatsapp_contact || r.other_contact || '').replace(/\D/g, '')).filter(Boolean));
-                const categories = [...new Set(group.records.map(r => String(r.category || '').trim()).filter(Boolean))];
-                const identityNote = emails.size > 1 || phones.size > 1
-                    ? '<span style="color:#b45309; font-size:11px;">Identity details vary — review before treating as one person</span>'
-                    : '<span style="color:var(--text-muted); font-size:11px;">Name-based group</span>';
-                return `
-                    <div style="border:1px solid var(--border-color); border-radius:8px; padding:12px; margin-bottom:9px;">
-                        <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
-                            <div style="min-width:0;">
-                                <strong>${escapeHTML(group.display)}</strong>
-                                <span class="status-badge" style="background:var(--jci-blue); color:white; margin-left:6px;">${group.records.length} nominations</span>
-                                <div style="margin-top:5px;">${identityNote}</div>
-                                <small style="color:var(--text-muted);">${categories.length} categor${categories.length === 1 ? 'y' : 'ies'} · ${emails.size} email identifier(s) · ${phones.size} phone identifier(s)</small>
-                            </div>
-                            <button class="view-btn open-nominee-group-btn" data-group="${index}"><i class='bx bx-folder-open'></i> View records</button>
-                        </div>
-                    </div>`;
-            }).join('')}
-        </div>
-        <div style="margin-top:14px; text-align:right;"><button class="btn-secondary close-modal">Close</button></div>
-    `;
-
-    document.getElementById('modal-title').textContent = 'Multiple Nomination Tracking';
-    document.getElementById('modal-subtitle').textContent = `${groups.length} name-based nominee groups · ${rows.length} nomination records`;
+    const html = '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px;">' +
+        '<p style="margin:0;color:var(--text-muted);font-size:13px;">Suggestions are generated within the same award category. Matching never merges records automatically; an administrator must verify identity.</p>' +
+        '<button class="view-btn refresh-groups-btn" style="font-size:12px;"><i class="bx bx-refresh"></i> Refresh</button></div>' +
+        (groups.length ? '<div style="max-height:480px;overflow-y:auto;">' + groups.map((group, index) =>
+            '<div style="border:1px solid var(--border-color);border-radius:8px;padding:12px;margin-bottom:9px;">' +
+            '<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">' +
+            '<div style="min-width:0;"><strong>' + escapeHTML(group.display) + '</strong>' +
+            '<div style="margin-top:5px;font-size:12px;color:var(--text-muted);">' +
+            escapeHTML(group.category || 'Unspecified category') + ' · ' + escapeHTML(group.matchReason) + '</div>' +
+            '<div style="margin-top:5px;font-size:12px;color:#b45309;">' + escapeHTML(group.matchConfidence) + '</div></div>' +
+            '<button class="view-btn open-nominee-group-btn" data-group="' + index + '"><i class="bx bx-search-alt"></i> Review pair</button>' +
+            '</div></div>').join('') + '</div>' :
+            '<div style="padding:20px;text-align:center;color:var(--text-muted);">No potential duplicate pairs were detected using the current matching rules.</div>') +
+        '<div style="margin-top:14px;text-align:right;"><button class="btn-secondary close-modal">Close</button></div>';
+    document.getElementById('modal-title').textContent = 'Potential Duplicate Suggestions';
+    document.getElementById('modal-subtitle').textContent = groups.length + ' possible pair(s) for administrator review · no records changed';
     document.getElementById('modal-data').innerHTML = html;
     document.getElementById('detailsModal').style.display = 'flex';
 }
-
 function showNomineeGroupDetail(groupIndex) {
     const group = (window.__nomineeTrackingGroups || [])[Number(groupIndex)];
     if (!group) return;
-
-    const categoryCounts = new Map();
-    group.records.forEach(record => {
-        const category = String(record.category || 'Unspecified category').trim() || 'Unspecified category';
-        categoryCounts.set(category, (categoryCounts.get(category) || 0) + 1);
-    });
-
-    const allNominationRows = window.__ALL_NOMINATIONS__ || [];
-    const idsWithLinkedChildren = new Set(allNominationRows
-        .map(record => Number(record.merged_into_id))
-        .filter(Number.isInteger));
-    const categories = Array.from(new Set(group.records.map(record =>
-        String(record.category || 'Unspecified category').trim() || 'Unspecified category'
-    )));
-    const categorySections = categories.map((category, categoryIndex) => {
-        const records = group.records.filter(record =>
-            (String(record.category || 'Unspecified category').trim() || 'Unspecified category') === category
-        );
-        const recordRows = records.map(record => {
-            const date = record.created_at ? new Date(record.created_at).toLocaleString() : 'Date unavailable';
-            const alreadyMerged = Boolean(record.merged_into_id);
-            return `
-                <tr>
-                    <td style="padding:10px;border-bottom:1px solid var(--bg-slate);">${escapeHTML(record.id)}</td>
-                    <td style="padding:10px;border-bottom:1px solid var(--bg-slate);">${escapeHTML(record.nominator_email || '—')}</td>
-                    <td style="padding:10px;border-bottom:1px solid var(--bg-slate);">${escapeHTML(record.nominee_email || record.primary_email || '—')}</td>
-                    <td style="padding:10px;border-bottom:1px solid var(--bg-slate);">${escapeHTML(record.status || '—')}</td>
-                    <td style="padding:10px;border-bottom:1px solid var(--bg-slate);">${escapeHTML(date)}</td>
-                    <td style="padding:10px;border-bottom:1px solid var(--bg-slate);">${alreadyMerged
-                        ? 'Linked to record #' + escapeHTML(record.merged_into_id)
-                        : '<label><input type="radio" name="merge-primary-' + categoryIndex + '" value="' + escapeHTML(record.id) + '"> Keep as primary</label>'}</td>
-                    <td style="padding:10px;border-bottom:1px solid var(--bg-slate);">${!alreadyMerged
-                        ? (idsWithLinkedChildren.has(Number(record.id))
-                            ? '<span title="This record already has linked records and cannot be moved under another primary.">Already has linked records</span>'
-                            : '<label><input type="checkbox" class="merge-source-record" data-category-index="' + categoryIndex + '" value="' + escapeHTML(record.id) + '"> Merge into primary</label>')
-                        : '—'}</td>
-                    <td style="padding:10px;border-bottom:1px solid var(--bg-slate);"><button class="view-btn view-nomination-detail-btn" data-nomination-id="${escapeHTML(record.id)}">Details</button></td>
-                </tr>`;
-        }).join('');
-        return `
-            <section style="margin-bottom:18px;padding:12px;border:1px solid var(--border-color);border-radius:8px;">
-                <h4 style="margin:0 0 8px;">${escapeHTML(category)} <small style="color:var(--text-muted);font-weight:400;">(${records.length} records)</small></h4>
-                <div class="table-responsive">
-                    <table style="width:100%;min-width:920px;border-collapse:collapse;text-align:left;">
-                        <thead><tr style="font-size:11px;color:var(--text-muted);">
-                            <th style="padding:10px;">RECORD ID</th><th style="padding:10px;">NOMINATOR</th><th style="padding:10px;">NOMINEE EMAIL</th><th style="padding:10px;">STATUS</th><th style="padding:10px;">SUBMITTED</th><th style="padding:10px;">PRIMARY RECORD</th><th style="padding:10px;">DUPLICATE RECORD</th><th style="padding:10px;">DETAILS</th>
-                        </tr></thead>
-                        <tbody>${recordRows}</tbody>
-                    </table>
-                </div>
-                <button class="btn-primary execute-nomination-merge-btn" data-category-index="${categoryIndex}" style="margin-top:10px;" ${records.filter(record => !record.merged_into_id).length < 2 ? 'disabled' : ''}>Review and merge selected records</button>
-            </section>`;
+    const rows = (group.records || []).map(record => {
+        const date = record.created_at ? new Date(record.created_at).toLocaleString() : 'Date unavailable';
+        const phones = normalizeNomineePhone(record);
+        return '<tr><td style="padding:10px;border-bottom:1px solid var(--bg-slate);">' + escapeHTML(record.id) + '</td>' +
+            '<td style="padding:10px;border-bottom:1px solid var(--bg-slate);">' + escapeHTML(record.nominee_name || '—') + '</td>' +
+            '<td style="padding:10px;border-bottom:1px solid var(--bg-slate);">' + escapeHTML(normalizeNomineeEmail(record) || '—') + '</td>' +
+            '<td style="padding:10px;border-bottom:1px solid var(--bg-slate);">' + escapeHTML(phones.join(', ') || '—') + '</td>' +
+            '<td style="padding:10px;border-bottom:1px solid var(--bg-slate);">' + escapeHTML(record.status || '—') + '</td>' +
+            '<td style="padding:10px;border-bottom:1px solid var(--bg-slate);">' + escapeHTML(date) + '</td></tr>';
     }).join('');
-
-    document.getElementById('modal-title').textContent = group.display;
-    document.getElementById('modal-subtitle').textContent = `${group.records.length} individual nomination records · originals are retained`;
-    document.getElementById('modal-data').innerHTML = `
-        <button class="view-btn back-to-groups-btn" style="margin-bottom:12px;"><i class='bx bx-arrow-back'></i> Back to groups</button>
-        <div style="padding:12px;background:var(--bg-slate);border-radius:8px;margin-bottom:14px;">
-            <strong>Review before merging</strong>
-            <p style="font-size:12px;color:var(--text-muted);margin:8px 0 0;">Name matching is only a suggestion, not proof of identity. Compare nominee email, phone, profile and nomination details. For each category, choose one primary record and tick only records confirmed to belong to the same person. Merging links records and preserves their original nomination details and vote history; it does not delete them.</p>
-        </div>
-        ${categorySections}`;
-}
-
-// Legacy merge functions are intentionally retained but are not exposed or callable from the UI.
+    document.getElementById('modal-title').textContent = 'Review potential duplicate';
+    document.getElementById('modal-subtitle').textContent = 'Category: ' + (group.category || 'Unspecified');
+    document.getElementById('modal-data').innerHTML =
+        '<button class="view-btn back-to-groups-btn" style="margin-bottom:12px;"><i class="bx bx-arrow-back"></i> Back to suggestions</button>' +
+        '<div style="padding:12px;background:var(--bg-slate);border-radius:8px;margin-bottom:14px;">' +
+        '<strong>' + escapeHTML(group.matchConfidence || 'Suggested match') + '</strong>' +
+        '<p style="font-size:12px;color:var(--text-muted);margin:8px 0 0;">' +
+        escapeHTML(group.matchReason || '') + '. This is only a suggestion. Confirm the person\'s identity using the original nomination details and supporting evidence. Similar names alone do not establish that two records belong to the same person.</p>' +
+        '<p style="font-size:12px;margin:8px 0 0;">No records have been merged or edited. The secure merge and reversal workflow will be enabled only after its database authorization and audit controls are completed.</p></div>' +
+        '<div class="table-responsive"><table style="width:100%;min-width:850px;border-collapse:collapse;text-align:left;">' +
+        '<thead><tr style="font-size:11px;color:var(--text-muted);"><th style="padding:10px;">RECORD ID</th><th style="padding:10px;">NOMINEE</th>' +
+        '<th style="padding:10px;">EMAIL</th><th style="padding:10px;">PHONE IDENTIFIERS</th><th style="padding:10px;">STATUS</th>' +
+        '<th style="padding:10px;">SUBMITTED</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+}// Legacy merge functions are intentionally retained but are not exposed or callable from the UI.
     // Helper to generate CSV (placed outside, e.g., after loadNominations)
     function exportCSV(items, exportType = 'nominations') {
         const headers = ['id', 'nominee_name', 'nominee_email', 'nominator_email', 'category', 'faculty', 'department', 'level', 'status', 'whatsapp_contact', 'reason', 'created_at'];
