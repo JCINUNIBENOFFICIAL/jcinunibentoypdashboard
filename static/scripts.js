@@ -7,9 +7,9 @@
 // 1. SYSTEM STATE & SECURITY (Requirement 2)
 // At the very beginning (after imports)
 const currentUser = {
-    name: "Admin User",
-    role: localStorage.getItem('activeUserRole') || 'super-admin',
-    isAuthenticated: true
+    name: '',
+    role: 'unauthorized',
+    isAuthenticated: false
 };
 
 
@@ -305,10 +305,27 @@ document.addEventListener('DOMContentLoaded', async () => {
         window.location.replace('index.html');
         return;
     }
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) {
-        window.location.href = 'index.html';
+    const { data: { user }, error: userError } = await supabase.auth.getUser();
+    if (userError || !user) {
+        await supabase.auth.signOut();
+        window.location.replace('index.html');
+        return;
     }
+    // Browser role flags are display-only. The database independently checks
+    // public.profiles.role for every privileged merge/undo RPC.
+    const { data: profile, error: profileError } = await supabase
+        .from('profiles')
+        .select('role, full_name')
+        .eq('id', user.id)
+        .maybeSingle();
+    if (profileError || !profile || !['admin', 'super-admin'].includes(profile.role)) {
+        await supabase.auth.signOut();
+        window.location.replace('index.html');
+        return;
+    }
+    currentUser.name = profile.full_name || user.email || 'Administrator';
+    currentUser.role = profile.role;
+    currentUser.isAuthenticated = true;
     const contentArea = document.getElementById('content-area');
     const navItems = document.querySelectorAll('.nav-item');
     const modal = document.getElementById('detailsModal');
