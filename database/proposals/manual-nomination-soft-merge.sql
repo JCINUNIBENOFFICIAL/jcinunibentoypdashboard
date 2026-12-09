@@ -139,8 +139,6 @@ create trigger nominations_guard_merge_link
 before insert or update of merged_into_id on public.nominations
 for each row execute function public.guard_nomination_merge_link();
 
-drop function if exists public.merge_nomination_records(integer, integer[]);
-
 create or replace function public.merge_nomination_records(
   p_primary_id integer,
   p_duplicate_ids integer[],
