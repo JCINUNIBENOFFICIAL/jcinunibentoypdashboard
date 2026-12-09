@@ -21,7 +21,7 @@ create table if not exists public.nomination_merge_audit (
   undone_at timestamptz,
   undone_by uuid references auth.users(id) on delete restrict,
   undo_reason text,
-  merge_reason text not null,
+  merge_reason text,
   constraint nomination_merge_audit_undo_fields_ck check (
     (undone_at is null and undone_by is null and undo_reason is null)
     or (undone_at is not null and undone_by is not null and length(btrim(undo_reason)) >= 10)
@@ -35,6 +35,13 @@ alter table public.nomination_merge_audit
 
 alter table public.nomination_merge_audit
   add column if not exists merge_reason text;
+  
+update public.nomination_merge_audit
+set merge_reason = 'Legacy merge; original reason was not recorded.'
+where merge_reason is null;
+
+alter table public.nomination_merge_audit
+  alter column merge_reason set not null;
 
 do $$
 begin
