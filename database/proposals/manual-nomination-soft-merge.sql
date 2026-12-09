@@ -108,12 +108,6 @@ create policy "TOYP administrators can read nomination merge audit"
   for select to authenticated
   using ((select public.is_toyp_nomination_admin()));
 
--- The dashboard may read only the signed-in user's own profile role.
-drop policy if exists "Users can read own TOYP profile" on public.profiles;
-create policy "Users can read own TOYP profile"
-  on public.profiles for select to authenticated
-  using (id = (select auth.uid()));
-
 -- Block direct client writes to merged_into_id. Only the database-owner context
 -- of the two audited SECURITY DEFINER routines can change the relationship.
 create or replace function public.guard_nomination_merge_link()
@@ -140,6 +134,8 @@ drop trigger if exists nominations_guard_merge_link on public.nominations;
 create trigger nominations_guard_merge_link
 before insert or update of merged_into_id on public.nominations
 for each row execute function public.guard_nomination_merge_link();
+
+drop function if exists public.merge_nomination_records(integer, integer[]);
 
 create or replace function public.merge_nomination_records(
   p_primary_id integer,
@@ -300,7 +296,6 @@ begin
   if exists (
     select 1 from public.nomination_merge_audit later
     where later.id <> v_audit.id
-      and later.id > v_audit.id
       and (
         later.primary_nomination_id = any(v_involved)
         or later.duplicate_nomination_ids && v_involved
@@ -347,9 +342,9 @@ begin
   );
 end $$;
 
-revoke all on function public.merge_nomination_records(integer, integer[]) from public, anon;
-revoke all on function public.undo_nomination_merge(bigint, text) from public, anon;
-grant execute on function public.merge_nomination_records(integer, integer[]) to authenticated;
+revoke all on function public.merge_nomination_records(integer, integer[], text) from public, anon, authenticated;
+revoke all on function public.undo_nomination_merge(bigint, text) from public, anon, authenticated;
+grant execute on function public.merge_nomination_records(integer, integer[], text) to authenticated;
 grant execute on function public.undo_nomination_merge(bigint, text) to authenticated;
 
 -- Explicitly no DELETE policy/grant on audit; merge history is append-only except
