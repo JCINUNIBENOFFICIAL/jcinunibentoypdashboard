@@ -2655,16 +2655,23 @@ function buildPotentialDuplicatePairs(rows) {
         byCategory.get(category).push(record);
     });
 
-    const pairs = new Map();
+    const groups = [];
     byCategory.forEach((categoryRows, category) => {
-        const candidates = new Map();
-        const addPair = (left, right) => {
-            if (left === right) return;
-            const a = Math.min(left, right), b = Math.max(left, right);
-            candidates.set(a + ':' + b, [a, b]);
+        const parent = categoryRows.map((_, index) => index);
+        const find = index => {
+            while (parent[index] !== index) {
+                parent[index] = parent[parent[index]];
+                index = parent[index];
+            }
+            return index;
+        };
+        const union = (left, right) => {
+            const rootLeft = find(left), rootRight = find(right);
+            if (rootLeft !== rootRight) parent[rootRight] = rootLeft;
         };
 
-        // Candidate discovery uses nominee names only; email and phone are ignored.
+        // Candidate discovery and similarity use nominee names only.
+        // Category is the outer grouping boundary; email and phone are not compared.
         const buckets = new Map();
         categoryRows.forEach((record, index) => {
             const name = normalizeNomineeName(record.nominee_name);
@@ -2680,38 +2687,66 @@ function buildPotentialDuplicatePairs(rows) {
             });
         });
 
+        const candidatePairs = new Set();
         buckets.forEach(indices => {
             if (indices.length > 2500) return;
             for (let i = 0; i < indices.length; i++) {
-                for (let j = i + 1; j < indices.length; j++) addPair(indices[i], indices[j]);
+                for (let j = i + 1; j < indices.length; j++) {
+                    const left = Math.min(indices[i], indices[j]);
+                    const right = Math.max(indices[i], indices[j]);
+                    candidatePairs.add(left + ':' + right);
+                }
             }
         });
 
-        candidates.forEach(([leftIndex, rightIndex]) => {
-            const left = categoryRows[leftIndex], right = categoryRows[rightIndex];
-            const leftName = normalizeNomineeName(left.nominee_name);
-            const rightName = normalizeNomineeName(right.nominee_name);
+        candidatePairs.forEach(pairKey => {
+            const [leftIndex, rightIndex] = pairKey.split(':').map(Number);
+            const leftName = normalizeNomineeName(categoryRows[leftIndex].nominee_name);
+            const rightName = normalizeNomineeName(categoryRows[rightIndex].nominee_name);
             const similarity = nomineeNameSimilarity(leftName, rightName);
-            const exactName = leftName === rightName;
-            if (!exactName && similarity < 0.84) return;
+            if (leftName && rightName && (leftName === rightName || similarity >= 0.84)) {
+                union(leftIndex, rightIndex);
+            }
+        });
 
-            const reasons = [exactName
-                ? 'Exact normalized nominee name'
-                : 'Similar nominee names (' + Math.round(similarity * 100) + '%)'];
-            const confidence = exactName ? 'Exact name match — verify identity'
-                : similarity >= 0.94 ? 'High name similarity — verify identity'
-                : 'Possible name variation — verify carefully';
-            const score = Math.round(similarity * 100);
-            const idKey = [Number(left.id), Number(right.id)].sort((a, b) => a - b).join(':');
-            pairs.set(idKey, {
-                display: String(left.nominee_name).trim() + ' ↔ ' + String(right.nominee_name).trim(),
-                records: [left, right], category, matchReason: reasons.join(' · '),
-                matchConfidence: confidence, matchScore: score
+        const components = new Map();
+        categoryRows.forEach((record, index) => {
+            const root = find(index);
+            if (!components.has(root)) components.set(root, []);
+            components.get(root).push(record);
+        });
+
+        components.forEach(records => {
+            if (records.length < 2) return;
+            const names = [...new Set(records.map(record => String(record.nominee_name).trim()))];
+            const normalizedNames = records.map(record => normalizeNomineeName(record.nominee_name));
+            const exactNameGroup = new Set(normalizedNames).size === 1;
+            groups.push({
+                display: names.join(' · '),
+                records,
+                category,
+                matchReason: exactNameGroup
+                    ? 'Same normalized nominee name and category'
+                    : 'Connected group of similar nominee names in the same category',
+                matchConfidence: exactNameGroup
+                    ? 'Exact name group — verify each nomination'
+                    : 'Name similarity group — review every nomination',
+                matchScore: Math.round(Math.min(...records.map(record =>
+                    Math.max(...records.map(other =>
+                        nomineeNameSimilarity(
+                            normalizeNomineeName(record.nominee_name),
+                            normalizeNomineeName(other.nominee_name)
+                        )
+                    ))
+                )) * 100)
             });
         });
     });
-    return Array.from(pairs.values()).sort((a, b) =>
-        b.matchScore - a.matchScore || a.display.localeCompare(b.display));
+
+    return groups.sort((a, b) =>
+        b.records.length - a.records.length ||
+        b.matchScore - a.matchScore ||
+        a.display.localeCompare(b.display));
 }
 function showMultipleNominations() {
     const rows = window.__ALL_NOMINATIONS__ || [];
@@ -2719,21 +2754,21 @@ function showMultipleNominations() {
     const groups = buildPotentialDuplicatePairs(rows);
     window.__nomineeTrackingGroups = groups;
     const html = '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px;">' +
-        '<p style="margin:0;color:var(--text-muted);font-size:13px;">Suggestions are generated within the same award category. Matching never merges records automatically; an administrator must verify identity.</p>' +
+        '<p style="margin:0;color:var(--text-muted);font-size:13px;">Nominations are grouped by similar nominee names within the same award category. Review every record in a group; suggestions never merge records automatically.</p>' +
         '<button class="view-btn refresh-groups-btn" style="font-size:12px;"><i class="bx bx-refresh"></i> Refresh</button></div>' +
         (groups.length ? '<div style="max-height:480px;overflow-y:auto;">' + groups.map((group, index) =>
             '<div style="border:1px solid var(--border-color);border-radius:8px;padding:12px;margin-bottom:9px;">' +
             '<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">' +
-            '<div style="min-width:0;"><strong>' + escapeHTML(group.display) + '</strong>' +
-            '<div style="margin-top:5px;font-size:12px;color:var(--text-muted);">' +
-            escapeHTML(group.category || 'Unspecified category') + ' · ' + escapeHTML(group.matchReason) + '</div>' +
+            '<div style="min-width:0;"><strong>' + escapeHTML(group.category || 'Unspecified category') + '</strong>' +
+            '<div style="margin-top:5px;font-size:12px;color:var(--text-muted);">' + group.records.length + ' nominations · ' + escapeHTML(group.display) + '</div>' +
+            '<div style="margin-top:5px;font-size:12px;color:var(--text-muted);">' + escapeHTML(group.matchReason) + '</div>' +
             '<div style="margin-top:5px;font-size:12px;color:#b45309;">' + escapeHTML(group.matchConfidence) + '</div></div>' +
-            '<button class="view-btn open-nominee-group-btn" data-group="' + index + '"><i class="bx bx-search-alt"></i> Review pair</button>' +
+            '<button class="view-btn open-nominee-group-btn" data-group="' + index + '"><i class="bx bx-search-alt"></i> Review group</button>' +
             '</div></div>').join('') + '</div>' :
-            '<div style="padding:20px;text-align:center;color:var(--text-muted);">No potential duplicate pairs were detected using the current matching rules.</div>') +
+            '<div style="padding:20px;text-align:center;color:var(--text-muted);">No similar nominee-name groups were detected within the same categories.</div>') +
         '<div style="margin-top:14px;text-align:right;"><button class="btn-secondary close-modal">Close</button></div>';
     document.getElementById('modal-title').textContent = 'Potential Duplicate Suggestions';
-    document.getElementById('modal-subtitle').textContent = groups.length + ' possible pair(s) for administrator review · no records changed';
+    document.getElementById('modal-subtitle').textContent = groups.length + ' nomination group(s) for administrator review · no records changed';
     document.getElementById('modal-data').innerHTML = html;
     document.getElementById('detailsModal').style.display = 'flex';
 }
@@ -2809,7 +2844,7 @@ async function showNomineeGroupDetail(groupIndex) {
             '<td style="padding:10px;border-bottom:1px solid var(--bg-slate);">' + escapeHTML(record.status || '—') + '</td>' +
             '<td style="padding:10px;border-bottom:1px solid var(--bg-slate);">' + escapeHTML(date) + '</td></tr>';
     }).join('');
-    document.getElementById('modal-title').textContent = 'Review potential duplicate';
+    document.getElementById('modal-title').textContent = 'Review nomination group (' + records.length + ')';
     document.getElementById('modal-subtitle').textContent = 'Category: ' + (group.category || 'Unspecified');
     document.getElementById('modal-data').innerHTML =
         '<button class="view-btn back-to-groups-btn" style="margin-bottom:12px;">← Back to suggestions</button>' +
@@ -2817,7 +2852,7 @@ async function showNomineeGroupDetail(groupIndex) {
         '<div style="padding:12px;background:var(--bg-slate);border-radius:8px;margin-bottom:14px;">' +
         '<strong>' + escapeHTML(group.matchConfidence || 'Suggested match') + '</strong>' +
         '<p style="font-size:12px;color:var(--text-muted);margin:8px 0 0;">' +
-        escapeHTML(group.matchReason || '') + '. This is only a suggestion. Confirm identity using original nomination details and supporting evidence. Similar names alone do not establish that records belong to the same person.</p>' +
+        escapeHTML(group.matchReason || '') + '. This is only a suggestion. Review every nomination carefully. Similar names alone do not establish that records belong to the same person.</p>' +
         '<p style="font-size:12px;margin:8px 0 0;">Choose one primary record and explicitly mark the duplicate record(s). No records are changed until you confirm.</p></div>' +
         '<div class="table-responsive"><table style="width:100%;min-width:1050px;border-collapse:collapse;text-align:left;">' +
         '<thead><tr style="font-size:11px;color:var(--text-muted);"><th style="padding:10px;">PRIMARY</th><th style="padding:10px;">DUPLICATE</th><th style="padding:10px;">ID</th><th style="padding:10px;">NOMINEE</th>' +
