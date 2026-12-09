@@ -19,14 +19,13 @@ document.addEventListener('click', (event) => {
     const target = event.target instanceof Element ? event.target : null;
     const blocked = target?.closest(
         '#edit-finalist-profile-btn, #save-finalist-details-btn, ' +
-        '.manual-merge-btn, #execute-manual-merge-btn, .merge-group-btn, .remove-variant-btn, ' +
-        '.execute-nomination-merge-btn, .undo-nomination-merge-btn'
+        '.manual-merge-btn, #execute-manual-merge-btn, .merge-group-btn, .remove-variant-btn'
     );
     if (!blocked) return;
     event.preventDefault();
     event.stopPropagation();
     event.stopImmediatePropagation();
-    alert('Merge and bulk nominee identity changes are disabled. Duplicate suggestions remain review-only until the audited database migration is approved and activated.');
+    alert('Legacy bulk merge and nominee identity changes are disabled. Use only the audited administrator-approved nomination merge workflow.');
 }, true);
 
 
@@ -528,23 +527,85 @@ navItems.forEach(item => {
             const summary = adminResult.data;
             const adminCounts = Array.isArray(summary.nominee_counts) ? summary.nominee_counts : [];
             const combinedNominees = Array.isArray(publicResult.data.nominees) ? publicResult.data.nominees : [];
-            const adminById = new Map(adminCounts.map(row => [String(row.nomination_id), Number(row.vote_count || 0)]));
-            const combinedById = new Map(combinedNominees.map(row => [String(row.nomination_id), Number(row.vote_count || 0)]));
-            const adminEligibleTotal = [...adminById.entries()].reduce((total, [id, count]) => total + (combinedById.has(id) ? count : 0), 0);
-            const combinedEligibleTotal = [...combinedById.values()].reduce((total, count) => total + count, 0);
+
+            // Before the migration exists, retain the original per-nomination behavior.
+            // Once the audited merge schema is ready, map every original nomination ID
+            // to its primary ID and aggregate counts without moving or rewriting votes.
+            let nominationRows = [];
+            let mergeReady = false;
+            try {
+                const readiness = await adminMergeRequest('GET');
+                mergeReady = Boolean(readiness.ready);
+                if (mergeReady) {
+                    nominationRows = await fetchAllRows(() => supabase.from('nominations')
+                        .select('id, nominee_name, category, merged_into_id'));
+                }
+            } catch (readinessError) {
+                console.warn('Nomination merge schema is not available; using original voting totals.', readinessError);
+            }
+
+            const parentById = new Map();
+            const recordById = new Map();
+            const mergedIds = [];
+            nominationRows.forEach(record => {
+                const id = String(record.id);
+                recordById.set(id, record);
+                if (record.merged_into_id !== null && record.merged_into_id !== undefined) {
+                    parentById.set(id, String(record.merged_into_id));
+                    mergedIds.push(Number(record.id));
+                }
+            });
+            const canonicalId = id => {
+                let current = String(id);
+                const seen = new Set();
+                while (parentById.has(current) && !seen.has(current)) {
+                    seen.add(current);
+                    current = parentById.get(current);
+                }
+                return current;
+            };
+            const aggregateCounts = sourceRows => {
+                const result = new Map();
+                sourceRows.forEach(row => {
+                    const originalId = String(row.nomination_id);
+                    const id = canonicalId(originalId);
+                    const previous = result.get(id) || {
+                        nomination_id: Number(id),
+                        nominee_name: row.nominee_name || '',
+                        category: row.category || '',
+                        vote_count: 0
+                    };
+                    const primaryRecord = recordById.get(id);
+                    result.set(id, {
+                        nomination_id: Number(id),
+                        nominee_name: primaryRecord?.nominee_name || previous.nominee_name || row.nominee_name || '',
+                        category: primaryRecord?.category || previous.category || row.category || '',
+                        vote_count: previous.vote_count + Number(row.vote_count || 0)
+                    });
+                });
+                return result;
+            };
+
+            const adminById = aggregateCounts(adminCounts);
+            const combinedById = aggregateCounts(combinedNominees);
+            const adminEligibleTotal = [...adminById.entries()].reduce((total, [id, row]) =>
+                total + (combinedById.has(id) ? row.vote_count : 0), 0);
+            const combinedEligibleTotal = [...combinedById.values()].reduce((total, row) =>
+                total + row.vote_count, 0);
             const browserVoteTotal = Math.max(0, combinedEligibleTotal - adminEligibleTotal);
-            const nomineeCounts = new Map(adminCounts.map(row => [String(row.nomination_id), { ...row }]));
-            combinedNominees.forEach(row => nomineeCounts.set(String(row.nomination_id), {
-                nomination_id: row.nomination_id,
-                nominee_name: row.nominee_name,
-                category: row.category,
-                vote_count: Number(row.vote_count || 0)
-            }));
+
+            // Keep aggregate public standings as the displayed count where available,
+            // while retaining admin-only rows if the public aggregate omits a zero-count nominee.
+            const nomineeCounts = new Map(combinedById);
+            adminById.forEach((row, id) => {
+                if (!nomineeCounts.has(id)) nomineeCounts.set(id, row);
+            });
 
             return { data: {
                 ...summary,
                 total_votes: Number(summary.total_votes || 0) + browserVoteTotal,
                 nominee_counts: [...nomineeCounts.values()],
+                merged_nomination_ids: mergedIds,
                 browser_votes_included: true,
                 unique_voters_authenticated_only: true
             }, error: null };
@@ -552,7 +613,6 @@ navItems.forEach(item => {
             return { data: null, error };
         }
     }
-
     // helper to load overview data
     async function loadOverview() {
         contentArea.innerHTML = await getViewMarkup('overview');
@@ -1015,7 +1075,8 @@ async function loadResults() {
         countRows.forEach(row => {
             counts.set(String(row.nomination_id), Number(row.vote_count || 0));
         });
-        const rows = (nominees || []).map(record => {
+        const mergedNominationIds = new Set((summary.merged_nomination_ids || []).map(Number));
+        const rows = (nominees || []).filter(record => !mergedNominationIds.has(Number(record.id))).map(record => {
             const name = record.nominee_name || 'Unnamed nominee';
             const category = record.category || 'Uncategorised';
             return {
@@ -2654,6 +2715,7 @@ function buildPotentialDuplicatePairs(rows) {
         if (!byCategory.has(category)) byCategory.set(category, []);
         byCategory.get(category).push(record);
     });
+
     const pairs = new Map();
     byCategory.forEach((categoryRows, category) => {
         const candidates = new Map();
@@ -2663,11 +2725,11 @@ function buildPotentialDuplicatePairs(rows) {
             candidates.set(a + ':' + b, [a, b]);
         };
         const buckets = new Map();
+
         categoryRows.forEach((record, index) => {
             const name = normalizeNomineeName(record.nominee_name);
             const tokens = new Set(name.split(' ').filter(token => token.length > 1));
-            // Avoid broad first-letter buckets: they create noisy, quadratic
-            // candidate sets for common initials. Use name prefixes and meaningful tokens.
+            const keys = new Set();
             if (name.length >= 4) keys.add('prefix:' + name.slice(0, 4));
             tokens.forEach(token => {
                 if (token.length >= 3) keys.add('token:' + token);
@@ -2680,11 +2742,14 @@ function buildPotentialDuplicatePairs(rows) {
                 buckets.get(key).push(index);
             });
         });
+
         buckets.forEach(indices => {
             if (indices.length > 2500) return;
-            for (let i = 0; i < indices.length; i++)
+            for (let i = 0; i < indices.length; i++) {
                 for (let j = i + 1; j < indices.length; j++) addPair(indices[i], indices[j]);
+            }
         });
+
         candidates.forEach(([leftIndex, rightIndex]) => {
             const left = categoryRows[leftIndex], right = categoryRows[rightIndex];
             const leftName = normalizeNomineeName(left.nominee_name);
@@ -2696,17 +2761,23 @@ function buildPotentialDuplicatePairs(rows) {
             const rightPhones = new Set(normalizeNomineePhone(right));
             const phoneMatch = leftPhones.some(phone => rightPhones.has(phone));
             const exactName = leftName === rightName;
-            if (!emailMatch && !phoneMatch && !exactName && similarity < 0.84) return;
+
+            // A name match is never sufficient. Require a shared email or phone
+            // AND a meaningful name match to avoid suggesting unrelated people.
+            if ((!emailMatch && !phoneMatch) || similarity < 0.65) return;
+
             const reasons = [];
             if (emailMatch) reasons.push('Same nominee email');
             if (phoneMatch) reasons.push('Same phone number');
             if (exactName) reasons.push('Exact normalized name');
-            else if (similarity >= 0.84) reasons.push('Similar names (' + Math.round(similarity * 100) + '%)');
-            const confidence = emailMatch || phoneMatch ? 'Strong identifier match'
-                : similarity >= 0.94 ? 'Name match — verify identity'
-                : exactName ? 'Exact name — verify identity'
-                : 'Possible name variation — verify carefully';
-            const score = emailMatch ? 100 : phoneMatch ? 98 : Math.round(similarity * 90);
+            else reasons.push('Similar names (' + Math.round(similarity * 100) + '%)');
+
+            const confidence = emailMatch && phoneMatch ? 'Email and phone corroborate identity'
+                : emailMatch ? 'Email corroborated by name'
+                : 'Phone corroborated by name';
+            const score = Math.min(100, Math.round(
+                (emailMatch ? 50 : 0) + (phoneMatch ? 40 : 0) + similarity * 10
+            ));
             const idKey = [Number(left.id), Number(right.id)].sort((a, b) => a - b).join(':');
             pairs.set(idKey, {
                 display: String(left.nominee_name).trim() + ' ↔ ' + String(right.nominee_name).trim(),
@@ -2715,6 +2786,7 @@ function buildPotentialDuplicatePairs(rows) {
             });
         });
     });
+
     return Array.from(pairs.values()).sort((a, b) =>
         b.matchScore - a.matchScore || a.display.localeCompare(b.display));
 }
