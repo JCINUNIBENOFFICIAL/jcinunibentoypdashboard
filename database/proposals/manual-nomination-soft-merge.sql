@@ -191,8 +191,8 @@ begin
   select n.category into v_category
   from public.nominations n
   where n.id = p_primary_id and n.merged_into_id is null;
-  if not found then
-    raise exception 'Primary record does not exist or is already merged' using errcode = '22023';
+  if not found or v_category is null then
+    raise exception 'Primary record does not exist, is already merged, or has no award category' using errcode = '22023';
   end if;
 
   select pg_catalog.count(*)::integer into v_found
@@ -354,3 +354,153 @@ grant execute on function public.undo_nomination_merge(bigint, text) to authenti
 
 -- Explicitly no DELETE policy/grant on audit; merge history is append-only except
 -- the one-way reversal metadata written by the guarded undo function.
+
+
+-- Voting summaries retain the original vote rows and nomination IDs. These
+-- functions only resolve each nomination to its primary record for display.
+-- The legacy authenticated-vote summary continues to count public.votes only.
+create or replace function public.get_nominee_vote_counts()
+returns table(nominee_name text, category text, vote_count bigint)
+language sql
+stable
+set search_path = ''
+as $$
+  with vote_totals as (
+    select coalesce(n.merged_into_id, n.id) as primary_id,
+           v.category,
+           pg_catalog.count(*)::bigint as vote_count
+    from public.votes v
+    join public.nominations n on n.id = v.nomination_id
+    group by coalesce(n.merged_into_id, n.id), v.category
+  )
+  select primary.nominee_name, primary.category, totals.vote_count
+  from vote_totals totals
+  join public.nominations primary on primary.id = totals.primary_id
+  where primary.merged_into_id is null
+  order by primary.category, totals.vote_count desc;
+$$;
+
+-- Public standings keep their existing JSON response contracts and eligibility
+-- rules. A merged duplicate is not separately displayed; its votes contribute
+-- to the primary nominee's total without changing either vote table.
+create or replace function public.get_public_voting_standings()
+returns jsonb
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  with eligible_nominees as (
+    select n.id, n.nominee_name, n.category
+    from public.nominations n
+    where n.merged_into_id is null
+      and n.ready_for_voting is true
+  ),
+  vote_totals as (
+    select coalesce(n.merged_into_id, n.id) as primary_id,
+           v.category,
+           pg_catalog.count(v.id)::bigint as vote_count
+    from public.votes v
+    join public.nominations n on n.id = v.nomination_id
+    group by coalesce(n.merged_into_id, n.id), v.category
+  ),
+  nominee_totals as (
+    select e.id as nominee_id, e.nominee_name, e.category,
+           coalesce(t.vote_count, 0)::bigint as vote_count
+    from eligible_nominees e
+    left join vote_totals t
+      on t.primary_id = e.id and t.category = e.category
+  )
+  select pg_catalog.jsonb_build_object(
+    'voting_open',
+    coalesce((
+      select s.value = 'true'
+      from public.settings s
+      where s.key = 'voting_open'
+      limit 1
+    ), false),
+    'total_votes',
+    coalesce((select pg_catalog.sum(nt.vote_count) from nominee_totals nt), 0),
+    'nominees',
+    coalesce((
+      select pg_catalog.jsonb_agg(
+        pg_catalog.jsonb_build_object(
+          'nominee_name', nt.nominee_name,
+          'category', nt.category,
+          'vote_count', nt.vote_count
+        )
+        order by nt.category, nt.vote_count desc, nt.nominee_name
+      )
+      from nominee_totals nt
+    ), '[]'::jsonb)
+  );
+$$;
+
+create or replace function public.get_public_browser_voting_standings()
+returns jsonb
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  with eligible as (
+    select n.id, n.nominee_name, n.category
+    from public.nominations n
+    where n.merged_into_id is null
+      and n.ready_for_voting is true
+      and n.stage = 'finalist'
+  ),
+  vote_totals as (
+    select coalesce(n.merged_into_id, n.id) as primary_id,
+           v.category,
+           pg_catalog.count(*)::bigint as vote_count
+    from public.votes v
+    join public.nominations n on n.id = v.nomination_id
+    group by coalesce(n.merged_into_id, n.id), v.category
+    union all
+    select coalesce(n.merged_into_id, n.id) as primary_id,
+           bv.category,
+           pg_catalog.count(*)::bigint as vote_count
+    from public.browser_votes bv
+    join public.nominations n on n.id = bv.nomination_id
+    group by coalesce(n.merged_into_id, n.id), bv.category
+  ),
+  totals as (
+    select e.id, e.nominee_name, e.category,
+           coalesce(pg_catalog.sum(vt.vote_count), 0)::bigint as vote_count
+    from eligible e
+    left join vote_totals vt
+      on vt.primary_id = e.id and vt.category = e.category
+    group by e.id, e.nominee_name, e.category
+  ),
+  settings_state as (
+    select
+      coalesce(bool_or(s.value = 'true') filter (where s.key='voting_open'), false) as enabled,
+      max(nullif(s.value,'')::timestamptz) filter (where s.key='voting_start_time') as starts,
+      max(nullif(s.value,'')::timestamptz) filter (where s.key='voting_close_time') as closes,
+      coalesce(max(s.value) filter (where s.key='voting_control_mode'), 'manual') as control_mode
+    from public.settings s
+    where s.key in ('voting_open','voting_start_time','voting_close_time','voting_control_mode')
+  )
+  select jsonb_build_object(
+    'voting_open',
+      case when ss.control_mode = 'scheduled'
+        then (ss.enabled and ss.starts is not null and ss.closes is not null
+          and ss.starts < ss.closes and pg_catalog.now() >= ss.starts and pg_catalog.now() < ss.closes)
+        else ss.enabled
+      end,
+    'voting_control_mode', ss.control_mode,
+    'total_votes', coalesce((select sum(t.vote_count) from totals t),0),
+    'nominees', coalesce((select jsonb_agg(jsonb_build_object(
+      'nomination_id', t.id, 'nominee_name', t.nominee_name,
+      'category', t.category, 'vote_count', t.vote_count
+    ) order by t.category, t.vote_count desc, t.nominee_name) from totals t),'[]'::jsonb)
+  )
+  from settings_state ss;
+$$;
+
+-- Preserve the existing function access model while replacing only its body.
+revoke all on function public.get_public_voting_standings() from public;
+grant execute on function public.get_public_voting_standings() to anon, authenticated, service_role;
+revoke all on function public.get_public_browser_voting_standings() from public;
+grant execute on function public.get_public_browser_voting_standings() to anon, authenticated, service_role;
