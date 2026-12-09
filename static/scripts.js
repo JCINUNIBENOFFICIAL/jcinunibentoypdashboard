@@ -606,6 +606,7 @@ navItems.forEach(item => {
                 total_votes: Number(summary.total_votes || 0) + browserVoteTotal,
                 nominee_counts: [...nomineeCounts.values()],
                 merged_nomination_ids: mergedIds,
+                nomination_parent_map: Object.fromEntries(parentById),
                 browser_votes_included: true,
                 unique_voters_authenticated_only: true
             }, error: null };
@@ -1060,8 +1061,7 @@ async function loadResults() {
     try {
         const [nominees, categories, summaryResult] = await Promise.all([
             fetchAllRows(() => supabase.from('nominations')
-                .select('id, nominee_name, category, status, ready_for_voting')
-                .eq('ready_for_voting', true)),
+                .select('id, nominee_name, category, status, ready_for_voting')),
             fetchAllRows(() => supabase.from('categories').select('name')),
             fetchCombinedAdminVotingSummary()
         ]);
@@ -1075,8 +1075,21 @@ async function loadResults() {
         countRows.forEach(row => {
             counts.set(String(row.nomination_id), Number(row.vote_count || 0));
         });
-        const mergedNominationIds = new Set((summary.merged_nomination_ids || []).map(Number));
-        const rows = (nominees || []).filter(record => !mergedNominationIds.has(Number(record.id))).map(record => {
+        const parentMap = summary.nomination_parent_map || {};
+        const canonicalId = id => {
+            let current = String(id);
+            const seen = new Set();
+            while (parentMap[current] && !seen.has(current)) {
+                seen.add(current);
+                current = String(parentMap[current]);
+            }
+            return current;
+        };
+        const nomineeById = new Map((nominees || []).map(record => [String(record.id), record]));
+        const eligiblePrimaryIds = new Set((nominees || [])
+            .filter(record => record.ready_for_voting === true)
+            .map(record => canonicalId(record.id)));
+        const rows = [...eligiblePrimaryIds].map(id => nomineeById.get(id)).filter(Boolean).map(record => {
             const name = record.nominee_name || 'Unnamed nominee';
             const category = record.category || 'Uncategorised';
             return {
