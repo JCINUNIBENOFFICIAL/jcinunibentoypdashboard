@@ -326,6 +326,16 @@ document.addEventListener('DOMContentLoaded', async () => {
     currentUser.name = profile.full_name || user.email || 'Administrator';
     currentUser.role = profile.role;
     currentUser.isAuthenticated = true;
+    const roleBadge = document.querySelector('.admin-profile .role-badge');
+    const userName = document.querySelector('.admin-profile .user-name');
+    if (roleBadge) roleBadge.textContent = profile.role === 'super-admin' ? 'Super Admin' : 'Admin';
+    if (userName) userName.textContent = currentUser.name;
+    const logoutLink = document.querySelector('.nav-item.logout');
+    if (logoutLink) logoutLink.addEventListener('click', async (event) => {
+        event.preventDefault();
+        await supabase.auth.signOut();
+        window.location.replace('index.html');
+    });
     const contentArea = document.getElementById('content-area');
     const navItems = document.querySelectorAll('.nav-item');
     const modal = document.getElementById('detailsModal');
