@@ -12,6 +12,24 @@ const currentUser = {
     isAuthenticated: false
 };
 
+// Capture-phase protection executes before legacy element-level click handlers.
+// Review-only mode remains in force until the audited database migration is
+// explicitly approved and activated on the intended Supabase project.
+document.addEventListener('click', (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    const blocked = target?.closest(
+        '#edit-finalist-profile-btn, #save-finalist-details-btn, ' +
+        '.manual-merge-btn, #execute-manual-merge-btn, .merge-group-btn, .remove-variant-btn, ' +
+        '.execute-nomination-merge-btn, .undo-nomination-merge-btn'
+    );
+    if (!blocked) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.stopImmediatePropagation();
+    alert('Merge and bulk nominee identity changes are disabled. Duplicate suggestions remain review-only until the audited database migration is approved and activated.');
+}, true);
+
+
 
 // Import Supabase client (requires `static/config.js` to set window.SUPABASE_URL and window.SUPABASE_ANON_KEY)
 import { supabase } from './supabase-client.js';
@@ -114,10 +132,14 @@ const getViewMarkup = async (viewKey) => {
  */
 function applySecurityRoles() {
     const badge = document.querySelector('.role-badge');
-    if (badge) {
-        badge.textContent = 'Super Admin';
-        badge.className = 'role-badge super-admin';
+    if (!badge) return;
+    if (!currentUser.isAuthenticated || !['admin', 'super-admin'].includes(currentUser.role)) {
+        badge.textContent = 'Unauthorized';
+        badge.className = 'role-badge unauthorized';
+        return;
     }
+    badge.textContent = currentUser.role === 'super-admin' ? 'Super Admin' : 'Admin';
+    badge.className = 'role-badge ' + (currentUser.role === 'super-admin' ? 'super-admin' : 'admin');
 }
 
 /**
@@ -300,11 +322,6 @@ function openDossierModal() {
 // 4. CORE CONTROLLER
 document.addEventListener('DOMContentLoaded', async () => {
     // Require a real Supabase session before loading admin data.
-    const { data: { session }, error: sessionError } = await supabase.auth.getSession();
-    if (sessionError || !session) {
-        window.location.replace('index.html');
-        return;
-    }
     const { data: { session: activeSession }, error: sessionError } = await supabase.auth.getSession();
     if (sessionError || !activeSession) {
         window.location.replace('index.html');
