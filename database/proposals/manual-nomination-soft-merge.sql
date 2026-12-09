@@ -205,6 +205,46 @@ begin
       using errcode = '22023';
   end if;
 
+  -- Enforce identity evidence inside PostgreSQL as well as in the suggestion UI.
+  -- Every selected duplicate must have the same normalized name AND at least
+  -- one matching nominee email or phone number as the chosen primary record.
+  -- This prevents callers from bypassing the review safeguards via direct RPC.
+  if exists (
+    select 1
+    from public.nominations d
+    join public.nominations p on p.id = p_primary_id
+    where d.id = any(p_duplicate_ids)
+      and (
+        pg_catalog.regexp_replace(
+          pg_catalog.lower(pg_catalog.btrim(d.nominee_name)),
+          '[^a-z0-9]', '', 'g'
+        ) is distinct from pg_catalog.regexp_replace(
+          pg_catalog.lower(pg_catalog.btrim(p.nominee_name)),
+          '[^a-z0-9]', '', 'g'
+        )
+        or not (
+          (
+            nullif(pg_catalog.lower(pg_catalog.btrim(d.nominee_email)), '') is not null
+            and nullif(pg_catalog.lower(pg_catalog.btrim(p.nominee_email)), '') is not null
+            and pg_catalog.lower(pg_catalog.btrim(d.nominee_email)) =
+                pg_catalog.lower(pg_catalog.btrim(p.nominee_email))
+          )
+          or exists (
+            select 1
+            from (values (d.nominee_phone), (d.whatsapp_contact), (d.other_contact)) as dp(value)
+            cross join (values (p.nominee_phone), (p.whatsapp_contact), (p.other_contact)) as pp(value)
+            where pg_catalog.length(pg_catalog.regexp_replace(coalesce(dp.value, ''), '[^0-9]', '', 'g')) >= 7
+              and pg_catalog.length(pg_catalog.regexp_replace(coalesce(pp.value, ''), '[^0-9]', '', 'g')) >= 7
+              and right(pg_catalog.regexp_replace(dp.value, '[^0-9]', '', 'g'), 10) =
+                  right(pg_catalog.regexp_replace(pp.value, '[^0-9]', '', 'g'), 10)
+          )
+        )
+      )
+  ) then
+    raise exception 'Each duplicate must match the primary nominee name and share a verified email or phone number'
+      using errcode = '22023';
+  end if;
+
   if exists (select 1 from public.nominations child
              where child.merged_into_id = any(p_duplicate_ids)) then
     raise exception 'A selected duplicate already has linked records; review its existing group'
@@ -394,7 +434,11 @@ as $$
     select n.id, n.nominee_name, n.category
     from public.nominations n
     where n.merged_into_id is null
-      and n.ready_for_voting is true
+      and exists (
+        select 1 from public.nominations member
+        where (member.id = n.id or member.merged_into_id = n.id)
+          and member.ready_for_voting is true
+      )
   ),
   vote_totals as (
     select coalesce(n.merged_into_id, n.id) as primary_id,
@@ -447,8 +491,12 @@ as $$
     select n.id, n.nominee_name, n.category
     from public.nominations n
     where n.merged_into_id is null
-      and n.ready_for_voting is true
-      and n.stage = 'finalist'
+      and exists (
+        select 1 from public.nominations member
+        where (member.id = n.id or member.merged_into_id = n.id)
+          and member.ready_for_voting is true
+          and member.stage = 'finalist'
+      )
   ),
   vote_totals as (
     select coalesce(n.merged_into_id, n.id) as primary_id,
