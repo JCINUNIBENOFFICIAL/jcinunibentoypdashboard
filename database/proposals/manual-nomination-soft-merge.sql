@@ -374,22 +374,22 @@ $$;
 
 -- All privileged routines run with the relevant table owners' rights. Their
 -- bodies independently require auth.uid() and a role in public.profiles.
-do $$
-declare v_nominations_owner name; v_audit_owner name;
+do $
+declare v_nominations_owner name;
 begin
   select pg_catalog.pg_get_userbyid(c.relowner) into v_nominations_owner
   from pg_catalog.pg_class c where c.oid = 'public.nominations'::regclass;
-  select pg_catalog.pg_get_userbyid(c.relowner) into v_audit_owner
-  from pg_catalog.pg_class c where c.oid = 'public.nomination_merge_audit'::regclass;
+  -- Both RPCs update nominations; use that table's owner so the merge-link
+  -- guard sees the same trusted execution role during merge and reversal.
   execute pg_catalog.format(
     'alter function public.merge_nomination_records(integer, integer[], text) owner to %I',
     v_nominations_owner
   );
   execute pg_catalog.format(
     'alter function public.undo_nomination_merge(bigint, text) owner to %I',
-    v_audit_owner
+    v_nominations_owner
   );
-end $$;
+end $;
 
 revoke all on function public.merge_nomination_records(integer, integer[], text) from public, anon, authenticated;
 revoke all on function public.undo_nomination_merge(bigint, text) from public, anon, authenticated;
