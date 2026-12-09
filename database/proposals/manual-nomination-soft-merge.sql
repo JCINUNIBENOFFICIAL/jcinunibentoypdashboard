@@ -354,3 +354,101 @@ grant execute on function public.undo_nomination_merge(bigint, text) to authenti
 
 -- Explicitly no DELETE policy/grant on audit; merge history is append-only except
 -- the one-way reversal metadata written by the guarded undo function.
+
+
+-- The dashboard's admin voting summary must use the same profile-role authorization
+-- as the merge RPCs. Keep vote rows grouped by their ORIGINAL nomination IDs here;
+-- the dashboard combines them under the primary nominee without moving vote rows.
+create or replace function public.get_admin_voting_summary()
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $function$
+declare
+  result jsonb;
+begin
+  if auth.uid() is null or not exists (
+    select 1
+    from public.profiles p
+    where p.id = auth.uid()
+      and p.role in ('admin', 'super-admin')
+  ) then
+    raise exception 'Not authorised to view global voting statistics'
+      using errcode = '42501';
+  end if;
+
+  select pg_catalog.jsonb_build_object(
+    'total_votes', pg_catalog.count(*)::bigint,
+    'votes_today', pg_catalog.count(*) filter (
+      where v.created_at >= (
+        pg_catalog.date_trunc('day', pg_catalog.now() at time zone 'Africa/Lagos')
+        at time zone 'Africa/Lagos'
+      )
+      and v.created_at < (
+        (pg_catalog.date_trunc('day', pg_catalog.now() at time zone 'Africa/Lagos') + interval '1 day')
+        at time zone 'Africa/Lagos'
+      )
+    )::bigint,
+    'unique_voters', pg_catalog.count(distinct v.voter_id)::bigint,
+    'nominee_counts', coalesce((
+      select pg_catalog.jsonb_agg(
+        pg_catalog.jsonb_build_object(
+          'nomination_id', grouped.nomination_id,
+          'nominee_name', n.nominee_name,
+          'category', grouped.category,
+          'vote_count', grouped.vote_count
+        )
+        order by grouped.category, grouped.vote_count desc, n.nominee_name
+      )
+      from (
+        select nomination_id, category, pg_catalog.count(*)::bigint as vote_count
+        from public.votes
+        group by nomination_id, category
+      ) grouped
+      join public.nominations n on n.id = grouped.nomination_id
+    ), '[]'::jsonb),
+    'recent_activity', coalesce((
+      select pg_catalog.jsonb_agg(
+        pg_catalog.jsonb_build_object(
+          'created_at', activity.created_at,
+          'category', activity.category,
+          'nominee_name', activity.nominee_name
+        )
+        order by activity.created_at desc
+      )
+      from (
+        select v.created_at, v.category, n.nominee_name
+        from public.votes v
+        join public.nominations n on n.id = v.nomination_id
+        order by v.created_at desc
+        limit 50
+      ) activity
+    ), '[]'::jsonb)
+  )
+  into result
+  from public.votes v;
+
+  return coalesce(result, pg_catalog.jsonb_build_object(
+    'total_votes', 0,
+    'votes_today', 0,
+    'unique_voters', 0,
+    'nominee_counts', '[]'::jsonb,
+    'recent_activity', '[]'::jsonb
+  ));
+end;
+$function$;
+
+do $$
+declare v_votes_owner name;
+begin
+  select pg_catalog.pg_get_userbyid(c.relowner) into v_votes_owner
+  from pg_catalog.pg_class c where c.oid = 'public.votes'::regclass;
+  execute pg_catalog.format(
+    'alter function public.get_admin_voting_summary() owner to %I',
+    v_votes_owner
+  );
+end $$;
+
+revoke all on function public.get_admin_voting_summary() from public, anon, authenticated;
+grant execute on function public.get_admin_voting_summary() to authenticated;

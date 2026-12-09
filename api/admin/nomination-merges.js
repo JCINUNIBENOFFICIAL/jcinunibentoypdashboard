@@ -18,18 +18,26 @@ export default async function handler(req, res) {
   if (!auth.ok) return res.status(auth.status).json({ success: false, error: auth.error });
 
   if (req.method === 'GET') {
-    const { data, error } = await supabase
-      .from('nomination_merge_audit')
-      .select('id, primary_nomination_id, duplicate_nomination_ids, performed_by, performed_at, merge_reason, undone_at, undone_by, undo_reason')
-      .order('performed_at', { ascending: false })
-      .limit(100);
-    if (error) {
+    // Treat the feature as ready only when both the audit table and the
+    // nomination relationship column are present. This avoids enabling the
+    // confirmation UI after a partial/manual schema setup.
+    const [auditResult, nominationSchemaResult] = await Promise.all([
+      supabase
+        .from('nomination_merge_audit')
+        .select('id, primary_nomination_id, duplicate_nomination_ids, performed_by, performed_at, merge_reason, undone_at, undone_by, undo_reason')
+        .order('performed_at', { ascending: false })
+        .limit(100),
+      supabase.from('nominations').select('id, merged_into_id').limit(1)
+    ]);
+
+    if (auditResult.error || nominationSchemaResult.error) {
       return res.status(200).json({
         success: true, ready: false, data: [],
-        message: 'The nomination merge migration has not been applied or the audit table is unavailable.'
+        message: 'The complete nomination merge migration is not available. Merge and reversal remain disabled.'
       });
     }
-    return res.status(200).json({ success: true, ready: true, data });
+
+    return res.status(200).json({ success: true, ready: true, data: auditResult.data || [] });
   }
 
   if (req.method === 'POST') {
