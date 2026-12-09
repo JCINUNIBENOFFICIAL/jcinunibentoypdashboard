@@ -19,5 +19,5 @@ export async function requireAdmin(req) {
     return { ok: false, status: 403, error: 'Administrator access is required.' };
   }
 
-  return { ok: true, user, profile };
+  return { ok: true, user, profile, accessToken: match[1] };
 }
