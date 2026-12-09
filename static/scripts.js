@@ -2654,6 +2654,7 @@ function buildPotentialDuplicatePairs(rows) {
         if (!byCategory.has(category)) byCategory.set(category, []);
         byCategory.get(category).push(record);
     });
+
     const pairs = new Map();
     byCategory.forEach((categoryRows, category) => {
         const candidates = new Map();
@@ -2662,54 +2663,45 @@ function buildPotentialDuplicatePairs(rows) {
             const a = Math.min(left, right), b = Math.max(left, right);
             candidates.set(a + ':' + b, [a, b]);
         };
+
+        // Candidate discovery uses nominee names only; email and phone are ignored.
         const buckets = new Map();
         categoryRows.forEach((record, index) => {
             const name = normalizeNomineeName(record.nominee_name);
             const keys = new Set();
             const tokens = new Set(name.split(' ').filter(token => token.length > 1));
-            // Avoid broad first-letter buckets: they create noisy, quadratic
-            // candidate sets for common initials. Use name prefixes and meaningful tokens.
             if (name.length >= 4) keys.add('prefix:' + name.slice(0, 4));
             tokens.forEach(token => {
                 if (token.length >= 3) keys.add('token:' + token);
             });
-            const email = normalizeNomineeEmail(record);
-            if (email) keys.add('email:' + email);
-            normalizeNomineePhone(record).forEach(phone => keys.add('phone:' + phone));
             keys.forEach(key => {
                 if (!buckets.has(key)) buckets.set(key, []);
                 buckets.get(key).push(index);
             });
         });
+
         buckets.forEach(indices => {
             if (indices.length > 2500) return;
-            for (let i = 0; i < indices.length; i++)
+            for (let i = 0; i < indices.length; i++) {
                 for (let j = i + 1; j < indices.length; j++) addPair(indices[i], indices[j]);
+            }
         });
+
         candidates.forEach(([leftIndex, rightIndex]) => {
             const left = categoryRows[leftIndex], right = categoryRows[rightIndex];
             const leftName = normalizeNomineeName(left.nominee_name);
             const rightName = normalizeNomineeName(right.nominee_name);
             const similarity = nomineeNameSimilarity(leftName, rightName);
-            const leftEmail = normalizeNomineeEmail(left), rightEmail = normalizeNomineeEmail(right);
-            const emailMatch = Boolean(leftEmail && rightEmail && leftEmail === rightEmail);
-            const leftPhones = normalizeNomineePhone(left);
-            const rightPhones = new Set(normalizeNomineePhone(right));
-            const phoneMatch = leftPhones.some(phone => rightPhones.has(phone));
             const exactName = leftName === rightName;
-            // A name match by itself is never enough to suggest a duplicate.
-            // Require both a strong supporting identifier and a meaningful name match.
-            if ((!emailMatch && !phoneMatch) || !exactName) return;
-            const reasons = [];
-            if (emailMatch) reasons.push('Same nominee email');
-            if (phoneMatch) reasons.push('Same phone number');
-            if (exactName) reasons.push('Exact normalized name');
-            else if (similarity >= 0.84) reasons.push('Similar names (' + Math.round(similarity * 100) + '%)');
-            const confidence = emailMatch || phoneMatch ? 'Strong identifier match'
-                : similarity >= 0.94 ? 'Name match — verify identity'
-                : exactName ? 'Exact name — verify identity'
+            if (!exactName && similarity < 0.84) return;
+
+            const reasons = [exactName
+                ? 'Exact normalized nominee name'
+                : 'Similar nominee names (' + Math.round(similarity * 100) + '%)'];
+            const confidence = exactName ? 'Exact name match — verify identity'
+                : similarity >= 0.94 ? 'High name similarity — verify identity'
                 : 'Possible name variation — verify carefully';
-            const score = emailMatch ? 100 : phoneMatch ? 98 : Math.round(similarity * 90);
+            const score = Math.round(similarity * 100);
             const idKey = [Number(left.id), Number(right.id)].sort((a, b) => a - b).join(':');
             pairs.set(idKey, {
                 display: String(left.nominee_name).trim() + ' ↔ ' + String(right.nominee_name).trim(),
