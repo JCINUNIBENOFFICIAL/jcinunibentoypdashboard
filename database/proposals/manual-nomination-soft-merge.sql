@@ -32,6 +32,21 @@ alter table public.nomination_merge_audit
   add column if not exists undone_by uuid references auth.users(id) on delete restrict,
   add column if not exists undo_reason text;
 
+do $
+begin
+  if not exists (
+    select 1 from pg_catalog.pg_constraint
+    where conname = 'nomination_merge_audit_undo_fields_ck'
+      and conrelid = 'public.nomination_merge_audit'::regclass
+  ) then
+    alter table public.nomination_merge_audit
+      add constraint nomination_merge_audit_undo_fields_ck check (
+        (undone_at is null and undone_by is null and undo_reason is null)
+        or (undone_at is not null and undone_by is not null and length(btrim(undo_reason)) >= 10)
+      );
+  end if;
+end $;
+
 -- Keep the audit table owned by the nominations owner so the tightly scoped
 -- SECURITY DEFINER routines can write audit rows while normal clients cannot.
 do $$
