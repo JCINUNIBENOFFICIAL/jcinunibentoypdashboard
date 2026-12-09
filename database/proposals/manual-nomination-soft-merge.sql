@@ -631,3 +631,84 @@ revoke all on function public.get_public_voting_standings() from public;
 grant execute on function public.get_public_voting_standings() to anon, authenticated, service_role;
 revoke all on function public.get_public_browser_voting_standings() from public;
 grant execute on function public.get_public_browser_voting_standings() to anon, authenticated, service_role;
+
+-- Route new browser ballots to the primary nomination while retaining all
+-- historical browser_votes rows on their original nomination IDs.
+create or replace function public.submit_browser_vote(
+  p_voter_session_id uuid,
+  p_nomination_id bigint
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $function$
+declare
+  v_category text;
+  v_open boolean;
+  v_start timestamptz;
+  v_close timestamptz;
+  v_mode text;
+  v_effective_open boolean;
+begin
+  if (auth.jwt() ->> 'role') is distinct from 'service_role' then
+    raise exception 'Not authorised' using errcode = '42501';
+  end if;
+
+  perform 1 from public.browser_voter_sessions s
+   where s.id = p_voter_session_id
+     and s.revoked_at is null and s.expires_at > pg_catalog.now()
+   for update;
+  if not found then
+    raise exception 'Voting session is invalid or expired' using errcode = '28000';
+  end if;
+
+  select
+    coalesce(bool_or(s.value = 'true') filter (where s.key = 'voting_open'), false),
+    max(nullif(s.value, '')::timestamptz) filter (where s.key = 'voting_start_time'),
+    max(nullif(s.value, '')::timestamptz) filter (where s.key = 'voting_close_time'),
+    coalesce(max(s.value) filter (where s.key = 'voting_control_mode'), 'manual')
+  into v_open, v_start, v_close, v_mode
+  from public.settings s
+  where s.key in ('voting_open','voting_start_time','voting_close_time','voting_control_mode');
+
+  if v_mode = 'scheduled' then
+    v_effective_open := v_open and v_start is not null and v_close is not null
+      and v_start < v_close and pg_catalog.now() >= v_start and pg_catalog.now() < v_close;
+  else
+    v_effective_open := v_open;
+  end if;
+  if not v_effective_open then
+    raise exception 'Voting is currently closed' using errcode = '55000';
+  end if;
+
+  select n.category into v_category
+  from public.nominations n
+  where n.id = p_nomination_id
+    and n.merged_into_id is null
+    and exists (
+      select 1 from public.nominations member
+      where (member.id = n.id or member.merged_into_id = n.id)
+        and member.ready_for_voting is true
+        and member.stage = 'finalist'
+    )
+  for share;
+  if not found or v_category is null then
+    raise exception 'Nominee is not eligible for voting' using errcode = '22023';
+  end if;
+
+  -- New browser votes are attached to the primary nomination. Historical
+  -- votes remain attached to their original nomination IDs.
+  insert into public.browser_votes(voter_session_id, nomination_id, category)
+  values (p_voter_session_id, p_nomination_id, v_category);
+
+  return jsonb_build_object('success', true, 'category', v_category);
+exception
+  when unique_violation then
+    raise exception 'This browser has already voted in this category' using errcode = '23505';
+end;
+$function$;
+
+revoke all on function public.submit_browser_vote(uuid, bigint) from public, anon, authenticated;
+grant execute on function public.submit_browser_vote(uuid, bigint) to service_role;
+
