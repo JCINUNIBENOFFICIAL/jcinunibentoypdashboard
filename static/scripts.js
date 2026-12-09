@@ -2778,18 +2778,23 @@ async function getAdminAccessToken() {
     return session.access_token;
 }
 async function adminMergeRequest(method, body) {
-    const token = await getAdminAccessToken();
-    const response = await fetch('/api/admin/nomination-merges', {
+    const { data, error } = await supabase.functions.invoke('nomination-merges', {
         method,
-        headers: {
-            'Content-Type': 'application/json',
-            'Authorization': 'Bearer ' + token
-        },
-        body: body ? JSON.stringify(body) : undefined
+        body: body || undefined
     });
-    const result = await response.json().catch(() => ({}));
-    if (!response.ok || !result.success) throw new Error(result.error || 'The merge request could not be completed.');
-    return result;
+    if (error) {
+        let detail = error.message || 'The merge request could not be completed.';
+        try {
+            const context = error.context;
+            if (context && typeof context.json === 'function') {
+                const payload = await context.json();
+                if (payload?.error) detail = payload.error;
+            }
+        } catch (_) {}
+        throw new Error(detail);
+    }
+    if (!data?.success) throw new Error(data?.error || 'The merge request could not be completed.');
+    return data;
 }
 async function showNominationMergeHistory() {
     document.getElementById('modal-title').textContent = 'Nomination Merge History';
