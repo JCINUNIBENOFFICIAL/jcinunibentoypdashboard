@@ -102,7 +102,7 @@ begin
   );
 end $$;
 
-revoke all on function public.is_toyp_nomination_admin() from public, anon;
+revoke all on function public.is_toyp_nomination_admin() from public, anon, authenticated;
 grant execute on function public.is_toyp_nomination_admin() to authenticated;
 
 drop policy if exists "TOYP administrators can read nomination merge audit"
@@ -226,10 +226,10 @@ begin
     where d.id = any(p_duplicate_ids)
       and (
         pg_catalog.regexp_replace(
-          pg_catalog.lower(pg_catalog.normalize(pg_catalog.btrim(d.nominee_name), 'NFKD')),
+          pg_catalog.lower(normalize(pg_catalog.btrim(d.nominee_name), 'NFKD')),
           '[^a-z0-9]', '', 'g'
         ) is distinct from pg_catalog.regexp_replace(
-          pg_catalog.lower(pg_catalog.normalize(pg_catalog.btrim(p.nominee_name), 'NFKD')),
+          pg_catalog.lower(normalize(pg_catalog.btrim(p.nominee_name), 'NFKD')),
           '[^a-z0-9]', '', 'g'
         )
         or not (
