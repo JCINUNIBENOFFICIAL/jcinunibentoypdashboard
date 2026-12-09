@@ -14,31 +14,25 @@ function getCallerClient(accessToken) {
 }
 
 export default async function handler(req, res) {
+  res.setHeader('Cache-Control', 'no-store');
   const auth = await requireAdmin(req);
   if (!auth.ok) return res.status(auth.status).json({ success: false, error: auth.error });
 
   if (req.method === 'GET') {
     const { error: relationshipError } = await supabase
-      .from('nominations')
-      .select('id, merged_into_id')
-      .limit(1);
-    if (relationshipError) {
-      return res.status(200).json({
-        success: true, ready: false, data: [],
-        message: 'The nomination merge relationship migration is not installed.'
-      });
-    }
+      .from('nominations').select('id, merged_into_id').limit(1);
+    if (relationshipError) return res.status(200).json({
+      success: true, ready: false, data: [],
+      message: 'The nomination merge relationship migration is not installed.'
+    });
     const { data, error } = await supabase
       .from('nomination_merge_audit')
       .select('id, primary_nomination_id, duplicate_nomination_ids, performed_by, performed_at, merge_reason, undone_at, undone_by, undo_reason')
-      .order('performed_at', { ascending: false })
-      .limit(100);
-    if (error) {
-      return res.status(200).json({
-        success: true, ready: false, data: [],
-        message: 'The nomination merge migration has not been applied or the audit table is unavailable.'
-      });
-    }
+      .order('performed_at', { ascending: false }).limit(100);
+    if (error) return res.status(200).json({
+      success: true, ready: false, data: [],
+      message: 'The nomination merge migration has not been applied or the audit table is unavailable.'
+    });
     return res.status(200).json({ success: true, ready: true, data });
   }
 
@@ -48,7 +42,6 @@ export default async function handler(req, res) {
     if (reason.length < 10 || reason.length > 1000) {
       return res.status(400).json({ success: false, error: 'Enter a reason between 10 and 1000 characters.' });
     }
-
     try {
       const caller = getCallerClient(auth.accessToken);
       if (body.action === 'merge') {
@@ -60,36 +53,30 @@ export default async function handler(req, res) {
           return res.status(400).json({ success: false, error: 'Choose one primary record and 1–50 distinct duplicate records.' });
         }
         const { data, error } = await caller.rpc('merge_nomination_records', {
-          p_primary_id: primaryId,
-          p_duplicate_ids: duplicateIds,
-          p_reason: reason
+          p_primary_id: primaryId, p_duplicate_ids: duplicateIds, p_reason: reason
         });
         if (error) return res.status(400).json({ success: false, error: error.message || 'Unable to merge selected nominations.' });
-        if (Number(data) !== duplicateIds.length) {
-          return res.status(409).json({ success: false, error: 'The database did not confirm every selected record.' });
-        }
+        if (Number(data) !== duplicateIds.length) return res.status(409).json({
+          success: false, error: 'The database did not confirm every selected record.'
+        });
         return res.status(200).json({ success: true, merged: Number(data) });
       }
-
       if (body.action === 'undo') {
         const auditId = Number(body.audit_id);
         if (!Number.isSafeInteger(auditId) || auditId < 1) {
           return res.status(400).json({ success: false, error: 'A valid merge audit ID is required.' });
         }
         const { data, error } = await caller.rpc('undo_nomination_merge', {
-          p_audit_id: auditId,
-          p_reason: reason
+          p_audit_id: auditId, p_reason: reason
         });
         if (error) return res.status(400).json({ success: false, error: error.message || 'Unable to reverse this merge.' });
         return res.status(200).json({ success: true, reversed: Number(data) });
       }
-
       return res.status(400).json({ success: false, error: 'Unknown merge action.' });
     } catch (error) {
       return res.status(500).json({ success: false, error: error.message || 'Unable to process merge action.' });
     }
   }
-
   res.setHeader('Allow', 'GET,POST');
   return res.status(405).json({ success: false, error: 'Method not allowed.' });
 }
