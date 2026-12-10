@@ -2985,6 +2985,9 @@ async function showNominationMergeHistory() {
             '<p style="color:#b45309;">' + escapeHTML(error.message) + '</p>';
     }
 }
+// Shared limit for the review modal and delegated merge submit handler.
+const MAX_MERGE_DUPLICATES = 50;
+
 async function showNomineeGroupDetail(groupIndex) {
     const group = (window.__nomineeTrackingGroups || [])[Number(groupIndex)];
     if (!group) return;
@@ -3310,10 +3313,7 @@ if (e.target.classList.contains('view-nominee-finalist') || e.target.closest('.v
     return;
 }
 
-        // Shared by the review modal and delegated submit handler.
-    const MAX_MERGE_DUPLICATES = 50;
-
-    // Administrator-confirmed nomination merge. This calls the protected API and audited RPC.
+        // Administrator-confirmed nomination merge. This calls the protected API and audited RPC.
         if (e.target.closest('.execute-nomination-merge-btn')) {
             const button = e.target.closest('.execute-nomination-merge-btn');
             const mergeReview = document.getElementById('modal-data');
