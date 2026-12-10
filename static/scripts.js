@@ -2885,7 +2885,7 @@ async function loadNominationMergeHistoryPanel() {
     }
 }
 
-async async async function showNominationMergeHistory() {
+async function showNominationMergeHistory() {
     document.getElementById('modal-title').textContent = 'Nomination Merge History';
     document.getElementById('modal-subtitle').textContent = 'Audited administrator actions';
     document.getElementById('modal-data').innerHTML = '<p>Loading merge history…</p>';
