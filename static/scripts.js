@@ -73,6 +73,10 @@ const templateViews = {
         filePath: './views/content.html',
         htmlContent: '',
     },
+    settings: {
+        filePath: './views/settings.html',
+        htmlContent: '',
+    },
 };
 
 
@@ -129,6 +133,71 @@ const getViewMarkup = async (viewKey) => {
  * 
  * @returns {void}
  */
+async function loadSettingsPage() {
+    const root = document.getElementById('settings-page');
+    if (!root) return;
+    const status = root.querySelector('#settings-load-status');
+    const nominationToggle = root.querySelector('#settings-nominations-open');
+    const votingToggle = root.querySelector('#settings-voting-open');
+    const saveButton = root.querySelector('#save-platform-settings');
+    const refreshButton = root.querySelector('#refresh-platform-settings');
+    const setStatus = (message, isError = false) => {
+        if (!status) return;
+        status.textContent = message;
+        status.style.color = isError ? '#b91c1c' : 'var(--text-muted)';
+    };
+    const setBusy = busy => [nominationToggle, votingToggle, saveButton, refreshButton]
+        .forEach(el => { if (el) el.disabled = busy; });
+    const load = async () => {
+        setBusy(true);
+        setStatus('Loading platform settings…');
+        try {
+            const { data, error } = await supabase.from('settings')
+                .select('key,value')
+                .in('key', ['nominations_open', 'voting_open', 'voting_start_time', 'voting_close_time', 'voting_control_mode']);
+            if (error) throw error;
+            const values = new Map((data || []).map(item => [item.key, item.value]));
+            if (!values.has('nominations_open') || !values.has('voting_open')) {
+                throw new Error('Required platform settings are missing. No settings were changed.');
+            }
+            nominationToggle.checked = values.get('nominations_open') === 'true';
+            votingToggle.checked = values.get('voting_open') === 'true';
+            root.querySelector('#settings-voting-start').textContent = values.get('voting_start_time') || 'Not configured';
+            root.querySelector('#settings-voting-close').textContent = values.get('voting_close_time') || 'Not configured';
+            root.querySelector('#settings-voting-mode').textContent = values.get('voting_control_mode') || 'Not configured';
+            setStatus('Settings loaded. Changes are saved only when you select Save Settings.');
+        } catch (error) {
+            console.error('Platform settings could not be loaded:', error);
+            setStatus('Unable to load settings: ' + error.message, true);
+        } finally { setBusy(false); }
+    };
+    if (saveButton && !saveButton.dataset.bound) {
+        saveButton.dataset.bound = 'true';
+        saveButton.addEventListener('click', async () => {
+            if (!window.confirm('Save the nomination and voting controls? This affects the live platform immediately.')) return;
+            setBusy(true);
+            setStatus('Saving platform settings…');
+            try {
+                for (const [key, value] of [['nominations_open', nominationToggle.checked], ['voting_open', votingToggle.checked]]) {
+                    const { data, error } = await supabase.from('settings')
+                        .update({ value: String(value) }).eq('key', key).select('key').maybeSingle();
+                    if (error) throw error;
+                    if (!data) throw new Error('No update was confirmed for ' + key + '. Check administrator permissions.');
+                }
+                setStatus('Settings saved successfully.');
+            } catch (error) {
+                console.error('Platform settings save failed:', error);
+                setStatus('Settings were not fully saved: ' + error.message + '. Reload and verify each value before trying again.', true);
+            } finally { setBusy(false); }
+        });
+    }
+    if (refreshButton && !refreshButton.dataset.bound) {
+        refreshButton.dataset.bound = 'true';
+        refreshButton.addEventListener('click', load);
+    }
+    await load();
+}
+
 function applySecurityRoles() {
     const badge = document.querySelector('.role-badge');
     if (!badge) return;
@@ -473,7 +542,8 @@ navItems.forEach(item => {
             if (viewKey === 'finalists') await loadFinalists();
             if (viewKey === 'voting') await loadVoting();
             if (viewKey === 'nominations') await loadNominationControl();
-            if (viewKey === 'results') await loadResults();   // ✅ now after viewKey is defined
+            if (viewKey === 'results') await loadResults();
+            if (viewKey === 'settings') await loadSettingsPage();   // ✅ now after viewKey is defined
         }
     });
 });
