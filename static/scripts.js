@@ -399,11 +399,16 @@ document.addEventListener('DOMContentLoaded', async () => {
             showNomineeGroupDetail(Number(reviewPair.dataset.group));
             return;
         }
+        if (e.target.closest('.back-to-groups-btn') && window.__judgementMergeContext?.returnToJudgement) {
+            window.__judgementMergeContext.returnToJudgement();
+            return;
+        }
         if (e.target.closest('.back-to-groups-btn, .refresh-groups-btn')) {
             showMultipleNominations();
             return;
         }
         if (e.target.closest('.close-modal')) {
+            window.__judgementMergeContext = null;
             document.getElementById('detailsModal').style.display = 'none';
             return;
         }
@@ -1530,6 +1535,8 @@ $$ LANGUAGE plpgsql;
         // 2. Group by normalized name, count nominations
         const groups = {};
         nominations.forEach(nom => {
+            // Merged duplicate records are linked to their primary and must not be counted as separate candidates.
+            if (nom.merged_into_id) return;
             const key = nom.nominee_name.trim().toLowerCase().replace(/\s+/g, ' ');
             if (!groups[key]) {
                 groups[key] = {
@@ -1603,7 +1610,7 @@ $$ LANGUAGE plpgsql;
                 <td style="padding: 8px;">${flagged ? '<i class="bx bxs-flag" style="color: #ef4444;"></i>' : '—'}</td>
                 <td style="padding: 8px; display: flex; gap: 4px;">
                     <button class="view-btn flag-candidate-btn" data-name="${candidate.displayName}" data-ids="${candidate.ids.join(',')}">Flag</button>
-                    <button class="view-btn merge-candidate-btn" data-name="${candidate.displayName}">Merge</button>
+                    <button class="view-btn merge-candidate-btn" data-index="${index}">Merge</button>
                     <button class="view-btn remove-candidate-btn" data-name="${candidate.displayName}" data-ids="${candidate.ids.join(',')}" style="color: #ef4444;">Remove</button>
                 </td>
             </tr>`;
@@ -1662,15 +1669,69 @@ $$ LANGUAGE plpgsql;
                 };
             });
 
-            // Merge button opens global merge modal (reuse existing)
+            // Open the existing audited merge review, scoped to this candidate and category.
             document.querySelectorAll('.merge-candidate-btn').forEach(btn => {
                 btn.onclick = (e) => {
                     e.stopPropagation();
-                    // Show merge suggestions; this will affect global data
-                    showMultipleNominations();
-                    // After merge, we could refresh but easier to close and reopen workflow
-                    // For simplicity, just call showMergeSuggestions and close current modal
-                    document.getElementById('detailsModal').style.display = 'none';
+                    const candidate = data.groupedCandidates[Number(btn.dataset.index)];
+                    if (!candidate) return;
+
+                    const candidateIds = new Set(candidate.ids.map(String));
+                    const activeCategoryRows = nominations.filter(record => !record.merged_into_id);
+                    const matchingGroup = buildPotentialDuplicatePairs(activeCategoryRows).find(group =>
+                        group.category === categoryName &&
+                        group.records.some(record => candidateIds.has(String(record.id)))
+                    );
+
+                    if (!matchingGroup) {
+                        alert('No other unmerged nomination records were found for this nominee in this category.');
+                        return;
+                    }
+
+                    window.__nomineeTrackingGroups = [matchingGroup];
+                    window.__judgementMergeContext = {
+                        category: categoryName,
+                        returnToJudgement: () => {
+                            window.__judgementMergeContext = null;
+                            showStep2(data);
+                        },
+                        refreshAfterMerge: async () => {
+                            const { data: refreshedNominations, error: refreshError } = await supabase
+                                .from('nominations')
+                                .select('*')
+                                .eq('category', categoryName);
+                            if (refreshError) throw refreshError;
+
+                            const refreshedGroups = {};
+                            (refreshedNominations || []).forEach(record => {
+                                if (record.merged_into_id) return;
+                                const key = normalizeNomineeName(record.nominee_name);
+                                if (!key) return;
+                                if (!refreshedGroups[key]) {
+                                    refreshedGroups[key] = {
+                                        displayName: String(record.nominee_name || '').trim(),
+                                        count: 0,
+                                        ids: [],
+                                        records: []
+                                    };
+                                }
+                                refreshedGroups[key].count++;
+                                refreshedGroups[key].ids.push(record.id);
+                                refreshedGroups[key].records.push(record);
+                            });
+
+                            data.groupedCandidates = Object.values(refreshedGroups)
+                                .sort((a, b) => b.count - a.count);
+                            data.selectedCount = Math.min(data.selectedCount, data.groupedCandidates.length);
+                            window.__ALL_NOMINATIONS__ = (window.__ALL_NOMINATIONS__ || [])
+                                .filter(record => record.category !== categoryName)
+                                .concat(refreshedNominations || []);
+                            window.__judgementMergeContext = null;
+                            showStep2(data);
+                        }
+                    };
+
+                    showNomineeGroupDetail(0);
                 };
             });
 
@@ -2944,7 +3005,8 @@ async function showNomineeGroupDetail(groupIndex) {
     document.getElementById('modal-title').textContent = 'Review nomination group (' + records.length + ')';
     document.getElementById('modal-subtitle').textContent = 'Category: ' + (group.category || 'Unspecified');
     document.getElementById('modal-data').innerHTML =
-        '<button class="view-btn back-to-groups-btn" style="margin-bottom:12px;">← Back to suggestions</button>' +
+        '<button class="view-btn back-to-groups-btn" style="margin-bottom:12px;">' +
+        (window.__judgementMergeContext ? '← Back to judgement candidates' : '← Back to suggestions') + '</button>' +
         '<button class="btn-secondary merge-history-btn" style="margin:0 0 12px 8px;">View merge history</button>' +
         '<div style="padding:12px;background:var(--bg-slate);border-radius:8px;margin-bottom:14px;">' +
         '<strong>' + escapeHTML(group.matchConfidence || 'Suggested match') + '</strong>' +
@@ -3244,8 +3306,19 @@ if (e.target.classList.contains('view-nominee-finalist') || e.target.closest('.v
                     action: 'merge', primary_id: primaryId, duplicate_ids: duplicateIds, reason
                 });
                 showToast(result.merged + ' nomination record(s) linked and audited.');
-                await loadNominations();
-                showMultipleNominations();
+                const judgementContext = window.__judgementMergeContext;
+                if (judgementContext?.refreshAfterMerge) {
+                    try {
+                        await judgementContext.refreshAfterMerge();
+                    } catch (refreshError) {
+                        console.error('Merge completed, but the judgement list could not refresh:', refreshError);
+                        judgementContext.returnToJudgement?.();
+                        alert('The merge completed successfully, but the judgement list could not refresh. Please reopen Begin Judgement to reload the latest records.');
+                    }
+                } else {
+                    await loadNominations();
+                    showMultipleNominations();
+                }
             } catch (error) {
                 alert('Merge was not completed: ' + error.message);
                 button.disabled = false;
