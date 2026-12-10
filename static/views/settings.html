@@ -1,0 +1,38 @@
+<template>
+<section id="settings-page">
+    <div class="view-header">
+        <div><h1>Platform Settings</h1><p>Manage the current nomination and voting windows and review the existing configuration.</p></div>
+        <button class="btn-secondary" id="refresh-platform-settings" type="button"><i class='bx bx-refresh'></i> Refresh</button>
+    </div>
+    <div class="card" style="margin-bottom:20px;">
+        <h3>Current Competition Controls</h3>
+        <p style="color:var(--text-muted);margin:8px 0 18px;">These controls affect the live platform immediately after saving. They do not create a new award year.</p>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:18px;">
+            <label class="card" style="display:flex;align-items:center;justify-content:space-between;gap:16px;">
+                <span><strong>Nominations</strong><br><small style="color:var(--text-muted);">Allow new public nomination submissions</small></span>
+                <input id="settings-nominations-open" type="checkbox" style="width:22px;height:22px;">
+            </label>
+            <label class="card" style="display:flex;align-items:center;justify-content:space-between;gap:16px;">
+                <span><strong>Voting</strong><br><small style="color:var(--text-muted);">Allow eligible voters to submit votes</small></span>
+                <input id="settings-voting-open" type="checkbox" style="width:22px;height:22px;">
+            </label>
+        </div>
+        <div style="margin-top:18px;"><button class="btn-primary" id="save-platform-settings" type="button"><i class='bx bx-save'></i> Save Settings</button></div>
+        <p id="settings-load-status" role="status" aria-live="polite" style="margin-top:14px;color:var(--text-muted);">Loading platform settings…</p>
+    </div>
+    <div class="card" style="margin-bottom:20px;">
+        <h3>Voting Schedule</h3>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:16px;margin-top:14px;">
+            <div><small style="color:var(--text-muted);">Scheduled start</small><p id="settings-voting-start">—</p></div>
+            <div><small style="color:var(--text-muted);">Scheduled close</small><p id="settings-voting-close">—</p></div>
+            <div><small style="color:var(--text-muted);">Control mode</small><p id="settings-voting-mode">—</p></div>
+        </div>
+        <p style="color:var(--text-muted);font-size:13px;">Edit voting dates and automation from the existing Voting page.</p>
+    </div>
+    <div class="card">
+        <h3>Award Year Management</h3>
+        <p style="color:var(--text-muted);margin-top:8px;">Year-by-year separation is not active yet. We are auditing existing nomination, finalist, judging, invitation and voting relationships before enabling cycle management. Current records remain untouched.</p>
+        <span class="status-badge">Database audit in progress</span>
+    </div>
+</section>
+</template>
