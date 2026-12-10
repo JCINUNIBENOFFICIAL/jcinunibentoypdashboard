@@ -1522,7 +1522,7 @@ $$ LANGUAGE plpgsql;
 
     async function openWorkflowModal(categoryName) {
         // 1. Fetch all nominations for this category
-        const { data: nominations, error } = await supabase
+        let { data: nominations, error } = await supabase
             .from('nominations')
             .select('*')
             .eq('category', categoryName);
@@ -1702,6 +1702,17 @@ $$ LANGUAGE plpgsql;
                                 .eq('category', categoryName);
                             if (refreshError) throw refreshError;
 
+                            // Replace the workflow's source snapshot as well as its rendered groups.
+                            // Subsequent merge actions in this still-open modal must use fresh rows.
+                            nominations = refreshedNominations || [];
+                            window.__ALL_NOMINATIONS__ = (window.__ALL_NOMINATIONS__ || [])
+                                .filter(record => record.category !== categoryName)
+                                .concat(nominations);
+                            window.__NOMINATIONS_MAP__ = {
+                                ...(window.__NOMINATIONS_MAP__ || {}),
+                                ...Object.fromEntries(nominations.map(record => [String(record.id), record]))
+                            };
+
                             const refreshedGroups = {};
                             (refreshedNominations || []).forEach(record => {
                                 if (record.merged_into_id) return;
@@ -1723,9 +1734,6 @@ $$ LANGUAGE plpgsql;
                             data.groupedCandidates = Object.values(refreshedGroups)
                                 .sort((a, b) => b.count - a.count);
                             data.selectedCount = Math.min(data.selectedCount, data.groupedCandidates.length);
-                            window.__ALL_NOMINATIONS__ = (window.__ALL_NOMINATIONS__ || [])
-                                .filter(record => record.category !== categoryName)
-                                .concat(refreshedNominations || []);
                             window.__judgementMergeContext = null;
                             showStep2(data);
                         }
