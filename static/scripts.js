@@ -1772,7 +1772,7 @@ $$ LANGUAGE plpgsql;
                     // First set all nominations in this category to 'nominated' (reset)
                     await supabase.from('nominations').update({ stage: 'nominated' }).eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__).eq('category', categoryName);
                     // Then set selected to 'finalist'
-                    await supabase.from('nominations').update({ stage: 'finalist' }).in('id', selectedIds);
+                    await supabase.from('nominations').update({ stage: 'finalist' }).eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__).in('id', selectedIds);
                     alert('Finalists advanced successfully!');
                     modal.style.display = 'none';
                     loadFinalists();
@@ -1789,7 +1789,7 @@ $$ LANGUAGE plpgsql;
                     const ids = btn.getAttribute('data-ids').split(',').map(Number);
                     const name = btn.getAttribute('data-name');
                     const flaggedStatus = !btn.classList.contains('flagged'); // toggle
-                    await supabase.from('nominations').update({ flagged: flaggedStatus }).in('id', ids);
+                    await supabase.from('nominations').update({ flagged: flaggedStatus }).eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__).in('id', ids);
                     // Reload step2 to reflect changes
                     showStep2(data);
                 };
