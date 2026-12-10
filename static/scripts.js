@@ -1449,32 +1449,35 @@ async function loadVoting() {
     [openButton, closeButton, scheduleButton].forEach(button => { if (button) button.disabled = true; });
 
     try {
-        const { data: settings, error } = await supabase.from('settings')
-            .select('key,value')
-            .in('key', ['voting_open', 'voting_start_time', 'voting_close_time', 'voting_control_mode']);
+        const { data: cycleSettings, error } = await supabase.from('award_cycles')
+            .select('id,voting_open,voting_start_at,voting_end_at,voting_control_mode')
+            .eq('id', window.__ACTIVE_AWARD_CYCLE_ID__).eq('status', 'active').single();
         if (error) throw error;
-        const settingMap = new Map((settings || []).map(item => [item.key, item.value]));
-        for (const key of ['voting_open', 'voting_start_time', 'voting_close_time']) {
-            if (!settingMap.has(key)) throw new Error('The ' + key + ' setting is missing.');
-        }
+        if (!cycleSettings) throw new Error('The active award cycle settings are unavailable.');
 
-        let isOpen = String(settingMap.get('voting_open')).toLowerCase() === 'true';
-        let startAt = settingMap.get('voting_start_time') || '';
-        let closeAt = settingMap.get('voting_close_time') || '';
-        let controlMode = settingMap.get('voting_control_mode') === 'scheduled' ? 'scheduled' : 'manual';
+        let isOpen = !!cycleSettings.voting_open;
+        let startAt = cycleSettings.voting_start_at || '';
+        let closeAt = cycleSettings.voting_end_at || '';
+        let controlMode = cycleSettings.voting_control_mode === 'scheduled' ? 'scheduled' : 'manual';
         if (startTimeInput) startTimeInput.value = toLocalInputValue(startAt);
         if (closeTimeInput) closeTimeInput.value = toLocalInputValue(closeAt);
         renderStatus(isOpen, startAt, closeAt, controlMode);
 
         const updateSetting = async (key, value) => {
-            const { data, error: updateError } = await supabase.from('settings')
-                .update({ value: String(value) })
-                .eq('key', key)
-                .select('key,value')
-                .maybeSingle();
+            const column = ({
+                voting_open: 'voting_open',
+                voting_start_time: 'voting_start_at',
+                voting_close_time: 'voting_end_at',
+                voting_control_mode: 'voting_control_mode'
+            })[key];
+            if (!column) throw new Error('Unsupported award-cycle voting setting.');
+            const { data, error: updateError } = await supabase.from('award_cycles')
+                .update({ [column]: key === 'voting_open' ? value === 'true' : value })
+                .eq('id', window.__ACTIVE_AWARD_CYCLE_ID__).eq('status', 'active')
+                .select(column).maybeSingle();
             if (updateError) throw updateError;
-            if (!data) throw new Error('No setting was updated. Confirm administrator permissions and that the setting exists.');
-            return data.value;
+            if (!data) throw new Error('No active award-cycle setting was updated.');
+            return data[column];
         };
 
         const setVoting = async nextOpen => {
