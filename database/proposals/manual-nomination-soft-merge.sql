@@ -1,4 +1,4 @@
--- Proposal only. This migration is NOT applied to the live Supabase project.
+-- Production migration: administrator-approved nomination soft merge.
 -- Administrator-approved soft merge. Original nomination rows, votes, and related
 -- records remain intact; only nominations.merged_into_id is changed.
 -- Authorization is based on public.profiles.role for auth.uid(), never browser
@@ -70,7 +70,7 @@ end $$;
 
 alter table public.nomination_merge_audit enable row level security;
 revoke all on public.nomination_merge_audit from public, anon, authenticated;
-grant select on public.nomination_merge_audit to authenticated;
+grant select on public.nomination_merge_audit to authenticated, service_role;
 
 -- Keep the administrator helper callable only by signed-in users. It lives in
 -- public because authenticated users already have API schema access; do not
@@ -139,6 +139,73 @@ create trigger nominations_guard_merge_link
 before insert or update of merged_into_id on public.nominations
 for each row execute function public.guard_nomination_merge_link();
 
+-- Name-only similarity helper: token Dice + Levenshtein, matching the dashboard.
+create or replace function public.nomination_name_similarity(p_left text, p_right text)
+returns double precision
+language plpgsql
+immutable
+set search_path = ''
+as $nominee_similarity$
+declare
+  v_left text := pg_catalog.regexp_replace(
+    pg_catalog.regexp_replace(pg_catalog.lower(normalize(pg_catalog.btrim(coalesce(p_left, '')), NFKD)),
+      '[^a-z0-9 ]', ' ', 'g'),
+    '[[:space:]]+', ' ', 'g'
+  );
+  v_right text := pg_catalog.regexp_replace(
+    pg_catalog.regexp_replace(pg_catalog.lower(normalize(pg_catalog.btrim(coalesce(p_right, '')), NFKD)),
+      '[^a-z0-9 ]', ' ', 'g'),
+    '[[:space:]]+', ' ', 'g'
+  );
+  v_a text[];
+  v_b text[];
+  v_prev integer[];
+  v_curr integer[];
+  v_i integer;
+  v_j integer;
+  v_shared integer := 0;
+  v_distance integer;
+  v_token_score double precision;
+  v_lev_score double precision;
+begin
+  if v_left = '' or v_right = '' then return 0; end if;
+  if v_left = v_right then return 1; end if;
+
+  v_a := pg_catalog.string_to_array(v_left, ' ');
+  v_b := pg_catalog.string_to_array(v_right, ' ');
+
+  select pg_catalog.count(*)::integer into v_shared
+  from pg_catalog.unnest(v_a) as a(token)
+  where a.token <> '' and a.token = any(v_b);
+
+  v_token_score := (2.0 * v_shared) /
+    greatest(1, pg_catalog.cardinality(v_a) + pg_catalog.cardinality(v_b));
+
+  v_prev := array(select generate_series(0, pg_catalog.length(v_right)));
+  for v_i in 1..pg_catalog.length(v_left) loop
+    v_curr := array_fill(0, array[pg_catalog.length(v_right) + 1]);
+    v_curr[1] := v_i;
+    for v_j in 1..pg_catalog.length(v_right) loop
+      v_curr[v_j + 1] := least(
+        v_curr[v_j] + 1,
+        v_prev[v_j + 1] + 1,
+        v_prev[v_j] + case
+          when pg_catalog.substr(v_left, v_i, 1) = pg_catalog.substr(v_right, v_j, 1)
+          then 0 else 1 end
+      );
+    end loop;
+    v_prev := v_curr;
+  end loop;
+
+  v_distance := v_prev[pg_catalog.length(v_right) + 1];
+  v_lev_score := 1.0 - v_distance::double precision /
+    greatest(pg_catalog.length(v_left), pg_catalog.length(v_right));
+  return greatest(v_token_score, v_lev_score);
+end;
+$nominee_similarity$;
+
+revoke all on function public.nomination_name_similarity(text, text) from public, anon, authenticated;
+
 create or replace function public.merge_nomination_records(
   p_primary_id integer,
   p_duplicate_ids integer[],
@@ -206,46 +273,15 @@ begin
       using errcode = '22023';
   end if;
 
-  -- Enforce identity evidence inside PostgreSQL as well as in the suggestion UI.
-  -- Every selected duplicate must have the same normalized name AND at least
-  -- one matching nominee email or phone number as the chosen primary record.
-  -- This prevents callers from bypassing the review safeguards via direct RPC.
+  -- Enforce the dashboard's name-only similarity rule in the database.
   if exists (
     select 1
     from public.nominations d
     join public.nominations p on p.id = p_primary_id
     where d.id = any(p_duplicate_ids)
-      and (
-        pg_catalog.regexp_replace(
-          pg_catalog.lower(normalize(pg_catalog.btrim(d.nominee_name), 'NFKD')),
-          '[^a-z0-9]', '', 'g'
-        ) is distinct from pg_catalog.regexp_replace(
-          pg_catalog.lower(normalize(pg_catalog.btrim(p.nominee_name), 'NFKD')),
-          '[^a-z0-9]', '', 'g'
-        )
-        or not (
-          exists (
-            select 1
-            from (values (d.nominee_email), (d.primary_email)) as de(value)
-            cross join (values (p.nominee_email), (p.primary_email)) as pe(value)
-            where nullif(pg_catalog.lower(pg_catalog.btrim(de.value)), '') is not null
-              and nullif(pg_catalog.lower(pg_catalog.btrim(pe.value)), '') is not null
-              and pg_catalog.lower(pg_catalog.btrim(de.value)) =
-                  pg_catalog.lower(pg_catalog.btrim(pe.value))
-          )
-          or exists (
-            select 1
-            from (values (d.nominee_phone), (d.whatsapp_contact), (d.other_contact)) as dp(value)
-            cross join (values (p.nominee_phone), (p.whatsapp_contact), (p.other_contact)) as pp(value)
-            where pg_catalog.length(pg_catalog.regexp_replace(coalesce(dp.value, ''), '[^0-9]', '', 'g')) >= 7
-              and pg_catalog.length(pg_catalog.regexp_replace(coalesce(pp.value, ''), '[^0-9]', '', 'g')) >= 7
-              and right(pg_catalog.regexp_replace(dp.value, '[^0-9]', '', 'g'), 10) =
-                  right(pg_catalog.regexp_replace(pp.value, '[^0-9]', '', 'g'), 10)
-          )
-        )
-      )
+      and public.nomination_name_similarity(d.nominee_name, p.nominee_name) < 0.84
   ) then
-    raise exception 'Each duplicate must match the primary nominee name and share a verified email or phone number'
+    raise exception 'Each duplicate must have a sufficiently similar nominee name to the primary nomination'
       using errcode = '22023';
   end if;
 
@@ -344,7 +380,8 @@ begin
   -- Refuse reversal if any later merge audit involved these records.
   if exists (
     select 1 from public.nomination_merge_audit later
-    where later.id <> v_audit.id
+    where (later.performed_at, later.id) > (v_audit.performed_at, v_audit.id)
+      and later.undone_at is null
       and (
         later.primary_nomination_id = any(v_involved)
         or later.duplicate_nomination_ids && v_involved
