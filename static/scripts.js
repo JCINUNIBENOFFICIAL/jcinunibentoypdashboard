@@ -3026,9 +3026,8 @@ async function showNomineeGroupDetail(groupIndex) {
     const reasonInput = document.getElementById('nomination-merge-reason');
     let mergeBackendReady = false;
 
-    const MAX_MERGE_DUPLICATES = 50;
     const getSelectedMergeIds = (primaryId) => {
-        const ids = Array.from(document.querySelectorAll('.merge-duplicate-choice:checked'))
+        const ids = Array.from(document.getElementById('modal-data').querySelectorAll('.merge-duplicate-choice:checked'))
             .map(input => Number(input.value))
             .filter(id => Number.isSafeInteger(id) && id > 0 && id !== primaryId);
         return [...new Set(ids)];
@@ -3050,7 +3049,7 @@ async function showNomineeGroupDetail(groupIndex) {
     selectAllDuplicates?.addEventListener('change', () => {
         const primary = document.querySelector('input[name="merge-primary-choice"]:checked');
         let selected = 0;
-        document.querySelectorAll('.merge-duplicate-choice').forEach(input => {
+        document.getElementById('modal-data').querySelectorAll('.merge-duplicate-choice').forEach(input => {
             const shouldSelect = selectAllDuplicates.checked &&
                 input.value !== primary?.value && selected < MAX_MERGE_DUPLICATES;
             input.checked = shouldSelect;
@@ -3058,26 +3057,26 @@ async function showNomineeGroupDetail(groupIndex) {
         });
         updateMergeButtonState();
         if (selectAllDuplicates.checked &&
-            document.querySelectorAll('.merge-duplicate-choice').length - (primary ? 1 : 0) > MAX_MERGE_DUPLICATES) {
+            document.getElementById('modal-data').querySelectorAll('.merge-duplicate-choice').length - (primary ? 1 : 0) > MAX_MERGE_DUPLICATES) {
             const note = document.getElementById('merge-readiness-note');
             if (note) note.textContent = 'Selected the first 50 duplicate records. Complete another merge batch for any remaining records.';
         }
     });
 
-    document.querySelectorAll('input[name="merge-primary-choice"]').forEach(input => {
+    document.getElementById('modal-data').querySelectorAll('input[name="merge-primary-choice"]').forEach(input => {
         input.addEventListener('change', () => {
-            document.querySelectorAll('.merge-duplicate-choice').forEach(duplicate => {
+            document.getElementById('modal-data').querySelectorAll('.merge-duplicate-choice').forEach(duplicate => {
                 if (duplicate.value === input.value) duplicate.checked = false;
             });
             if (selectAllDuplicates) {
-                const allDuplicates = Array.from(document.querySelectorAll('.merge-duplicate-choice'));
+                const allDuplicates = Array.from(document.getElementById('modal-data').querySelectorAll('.merge-duplicate-choice'));
                 selectAllDuplicates.checked = allDuplicates.length > 0 &&
                     allDuplicates.every(duplicate => duplicate.checked || duplicate.value === input.value);
             }
             updateMergeButtonState();
         });
     });
-    document.querySelectorAll('.merge-duplicate-choice').forEach(input =>
+    document.getElementById('modal-data').querySelectorAll('.merge-duplicate-choice').forEach(input =>
         input.addEventListener('change', () => {
             const primary = document.querySelector('input[name="merge-primary-choice"]:checked');
             const selected = getSelectedMergeIds(Number(primary?.value)).length;
@@ -3311,17 +3310,22 @@ if (e.target.classList.contains('view-nominee-finalist') || e.target.closest('.v
     return;
 }
 
-        // Administrator-confirmed nomination merge. This calls the protected API and audited RPC.
+        // Shared by the review modal and delegated submit handler.
+    const MAX_MERGE_DUPLICATES = 50;
+
+    // Administrator-confirmed nomination merge. This calls the protected API and audited RPC.
         if (e.target.closest('.execute-nomination-merge-btn')) {
             const button = e.target.closest('.execute-nomination-merge-btn');
-            const primary = document.querySelector('input[name="merge-primary-choice"]:checked');
-            const primaryId = Number(primary?.value);
-            const duplicateIds = [...new Set(
-                Array.from(document.querySelectorAll('.merge-duplicate-choice:checked'))
-                    .map(input => Number(input.value))
-                    .filter(id => Number.isSafeInteger(id) && id > 0 && id !== primaryId)
-            )];
-            const reason = document.getElementById('nomination-merge-reason')?.value.trim() || '';
+            const mergeReview = document.getElementById('modal-data');
+            const primary = mergeReview?.querySelector('input[name="merge-primary-choice"]:checked');
+            const primaryId = primary ? Number(primary.value) : NaN;
+            const selectedDuplicateValues = Array.from(
+                mergeReview?.querySelectorAll('.merge-duplicate-choice:checked') || []
+            ).map(input => Number(input.value));
+            const duplicateIds = [...new Set(selectedDuplicateValues.filter(id =>
+                Number.isSafeInteger(id) && id > 0 && id !== primaryId
+            ))];
+            const reason = mergeReview?.querySelector('#nomination-merge-reason')?.value.trim() || '';
             if (!Number.isSafeInteger(primaryId) || primaryId < 1 || !duplicateIds.length ||
                 duplicateIds.length > MAX_MERGE_DUPLICATES) {
                 alert('Choose one valid primary record and between 1 and 50 distinct duplicate records.');
