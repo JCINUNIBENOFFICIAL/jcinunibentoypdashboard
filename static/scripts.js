@@ -3316,7 +3316,11 @@ if (e.target.classList.contains('view-nominee-finalist') || e.target.closest('.v
             const button = e.target.closest('.execute-nomination-merge-btn');
             const primary = document.querySelector('input[name="merge-primary-choice"]:checked');
             const primaryId = Number(primary?.value);
-            const duplicateIds = getSelectedMergeIds(primaryId);
+            const duplicateIds = [...new Set(
+                Array.from(document.querySelectorAll('.merge-duplicate-choice:checked'))
+                    .map(input => Number(input.value))
+                    .filter(id => Number.isSafeInteger(id) && id > 0 && id !== primaryId)
+            )];
             const reason = document.getElementById('nomination-merge-reason')?.value.trim() || '';
             if (!Number.isSafeInteger(primaryId) || primaryId < 1 || !duplicateIds.length ||
                 duplicateIds.length > MAX_MERGE_DUPLICATES) {
