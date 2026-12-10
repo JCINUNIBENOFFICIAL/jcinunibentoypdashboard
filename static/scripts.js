@@ -2479,71 +2479,59 @@ async function sendInvitationsToFinalists() {
 }
 
     async function finalizeAndNotify() {
-        if (!confirm('Are you sure? This will LOCK all current finalists and send emails to their email addresses. This cannot be undone.')) return;
+        if (!confirm('Are you sure? This will LOCK all current finalists and send their official nominee invitations. This cannot be undone.')) return;
 
-    const finalizeBtn = document.getElementById('finalize-notify-btn');
-    finalizeBtn.disabled = true;
-    finalizeBtn.innerHTML = '<i class="bx bx-loader-alt bx-spin"></i> Finalizing...';
-
-    try {
-        // 1. Fetch all current finalists
-        const { data: finalists, error: fetchErr } = await supabase
-            .from('nominations')
-            .select('id, nominee_name, nominee_email, category, nominee_phone')
-            .eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__)
-            .eq('stage', 'finalist');
-
-        if (fetchErr || !finalists || finalists.length === 0) {
-            alert('No finalists to finalize.');
-            finalizeBtn.disabled = false;
-            finalizeBtn.innerHTML = '<i class="bx bx-lock-alt"></i> Finalize & Notify';
-            return;
+        const finalizeBtn = document.getElementById('finalize-notify-btn');
+        if (finalizeBtn) {
+            finalizeBtn.disabled = true;
+            finalizeBtn.innerHTML = '<i class="bx bx-loader-alt bx-spin"></i> Finalizing...';
         }
 
-        // 2. Lock finalists (set finalized_at)
-        const { error: updateErr } = await supabase
-            .from('nominations')
-            .update({ finalized_at: new Date().toISOString() })
-            .eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__)
-            .eq('stage', 'finalist');
+        try {
+            const { data: finalists, error: fetchErr } = await supabase
+                .from('nominations')
+                .select('id, nominee_name, nominee_email, category, nominee_phone')
+                .eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__)
+                .eq('stage', 'finalist');
 
-        if (updateErr) {
-            alert('Failed to lock finalists: ' + updateErr.message);
-            finalizeBtn.disabled = false;
-            finalizeBtn.innerHTML = '<i class="bx bx-lock-alt"></i> Finalize & Notify';
-            return;
+            if (fetchErr) throw fetchErr;
+            if (!finalists?.length) {
+                alert('No finalists to finalize.');
+                return;
+            }
+
+            const { error: updateErr } = await supabase
+                .from('nominations')
+                .update({ finalized_at: new Date().toISOString() })
+                .eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__)
+                .eq('stage', 'finalist');
+            if (updateErr) throw updateErr;
+
+            let successCount = 0;
+            let failCount = 0;
+            const results = [];
+            for (const finalist of finalists) {
+                const result = await sendInvitationToNominee(finalist.id);
+                if (result.success) successCount++;
+                else failCount++;
+                results.push({ name: finalist.nominee_name, email: finalist.nominee_email, ...result });
+                await new Promise(resolve => setTimeout(resolve, 1000));
+            }
+
+            alert(`Finalists finalized. Invitations sent: ${successCount}. Failed: ${failCount}. See console for details.`);
+            console.log('Finalist invitation results:', results);
+            showWhatsAppPanel(finalists);
+        } catch (err) {
+            console.error('Finalization error', err);
+            alert('Finalization or invitation processing failed: ' + (err.message || 'Unknown error'));
+        } finally {
+            if (finalizeBtn) {
+                finalizeBtn.disabled = false;
+                finalizeBtn.innerHTML = '<i class="bx bx-lock-alt"></i> Finalize & Notify';
+            }
+            loadFinalists();
         }
-
-        // 3. Call the edge function with the finalists list
-        const { data: response, error: fnErr } = await supabase.functions.invoke('send-finalist-emails', {
-            body: { finalists }
-        });
-
-        if (fnErr) {
-            console.error('Edge function error:', fnErr);
-            alert('Finalists locked, but account creation/email sending failed. Check console.');
-        } else {
-            const results = response?.results || [];
-            const successCount = response?.summary?.successful || 0;
-            const total = finalists.length;
-            alert(`✅ Finalized! ${successCount}/${total} accounts created and notified.`);
-            // Optionally show detailed results in console
-            console.log('Detailed results:', results);
-        }
-
-        // 4. Show WhatsApp panel (optional)
-        showWhatsAppPanel(finalists);
-
-    } catch (err) {
-        console.error('Finalization error', err);
-        alert('An unexpected error occurred.');
-    } finally {
-        finalizeBtn.disabled = true;
-        finalizeBtn.innerHTML = '<i class="bx bx-check"></i> Finalized';
-        loadFinalists();
     }
-}
-
 
     function showWhatsAppPanel(finalists) {
         const panel = document.getElementById('whatsapp-panel');
