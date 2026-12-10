@@ -29,7 +29,7 @@ export async function requireAdmin(req: Request) {
   }
 
   const userClient = createClient(url, anonKey, {
-    global: { headers: { Authorization: \`Bearer \${token}\` } },
+    global: { headers: { Authorization: `Bearer ${token}` } },
     auth: { persistSession: false },
   });
   const { data: { user }, error: authError } = await userClient.auth.getUser();
