@@ -2404,71 +2404,21 @@ function openEditFinalistModal(name, ids) {
 // INVITATION FUNCTIONS
 // ==============================================
 
-async function sendInvitationToNominee(nomineeEmail, nomineeName, category) {
-    console.log('📨 Sending invitation to:', nomineeEmail);
-    
+async function sendInvitationToNominee(finalistId) {
     try {
-        // Check if user already exists in auth
-        const { data: { users }, error: listError } = await supabase.auth.admin.listUsers();
-        
-        let userExists = false;
-        if (!listError && users) {
-            userExists = users.some(u => u.email === nomineeEmail);
-        }
-
-        if (userExists) {
-            // User already has an account - send password reset instead
-            const { data, error } = await supabase.auth.resetPasswordForEmail(
-                nomineeEmail,
-                {
-                    redirectTo: window.location.origin + '/set-password-profile-nominee.html'
-                }
-            );
-            
-            if (error) throw error;
-            console.log('✅ Password reset sent to existing user');
-            return { success: true, message: 'Password reset email sent!' };
-        }
-
-        // Step 1: Invite user via Supabase Auth
-        const { data: authData, error: authError } = await supabase.auth.admin.inviteUserByEmail(
-            nomineeEmail,
-            {
-                data: {
-                    nominee_name: nomineeName,
-                    category: category,
-                    invited_at: new Date().toISOString()
-                }
-            }
-        );
-
-        if (authError) {
-            console.error('❌ Auth Error:', authError);
-            
-            // If user already exists, send password reset
-            if (authError.message.includes('already registered')) {
-                const { data, error } = await supabase.auth.resetPasswordForEmail(
-                    nomineeEmail,
-                    {
-                        redirectTo: window.location.origin + '/set-password-profile-nominee.html'
-                    }
-                );
-                if (error) throw error;
-                return { success: true, message: 'Password reset sent to existing user!' };
-            }
-            
-            throw authError;
-        }
-
-        console.log('✅ Invitation sent successfully to:', nomineeEmail);
-        return { success: true, message: 'Invitation sent successfully!' };
-
+        const { data, error } = await supabase.functions.invoke('send-finalist-invitation', {
+            body: { finalistId }
+        });
+        if (error) throw error;
+        if (!data?.success) throw new Error(data?.error || 'Invitation could not be sent.');
+        return { success: true, message: data.message || 'Invitation sent.' };
     } catch (error) {
-        console.error('❌ Invitation failed:', error);
-        return { success: false, error: error.message };
+        console.error('Invitation failed:', error);
+        return { success: false, error: error.message || 'Invitation failed.' };
     }
 }
 
+// Function to send invitations to all finalists
 async function sendInvitationsToFinalists() {
     // Get all finalists
     const { data: finalists, error } = await supabase
@@ -2494,145 +2444,7 @@ async function sendInvitationsToFinalists() {
         const key = nom.nominee_name.trim().toLowerCase().replace(/\s+/g, ' ');
         if (!uniqueNominees.has(key)) {
             uniqueNominees.set(key, {
-                name: nom.nominee_name.trim(),
-                email: nom.nominee_email,
-                category: nom.category
-            });
-        }
-    });
-
-    const nomineeList = Array.from(uniqueNominees.values());
-    
-    console.log(`📤 Sending invitations to ${nomineeList.length} nominees...`);
-
-    // Send invitations one by one
-    let successCount = 0;
-    let failCount = 0;
-    const failedEmails = [];
-
-    for (const nominee of nomineeList) {
-        const result = await sendInvitationToNominee(
-            nominee.email,
-            nominee.name,
-            nominee.category
-        );
-
-        if (result.success) {
-            successCount++;
-            console.log(`✅ Sent to ${nominee.name} (${nominee.email})`);
-        } else {
-            failCount++;
-            failedEmails.push(`${nominee.name} (${nominee.email}): ${result.error}`);
-            console.error(`❌ Failed for ${nominee.name}: ${result.error}`);
-        }
-
-        // Small delay to avoid rate limiting
-        await new Promise(resolve => setTimeout(resolve, 1000));
-    }
-
-    // Show detailed results
-    let message = `📨 Invitation Summary\n\n✅ Success: ${successCount}\n❌ Failed: ${failCount}`;
-    
-    if (failedEmails.length > 0) {
-        message += `\n\nFailed:\n${failedEmails.join('\n')}`;
-    }
-    
-    alert(message);
-    console.log('📊 Invitation Summary:', { successCount, failCount, failedEmails });
-}
-
-// Add this to your scripts.js file
-
-async function sendInvitationToNominee(nomineeEmail, nomineeName, category) {
-    console.log('📨 Sending invitation to:', nomineeEmail);
-    
-    try {
-        // First, check if user already exists
-        const { data: existingUser } = await supabase
-            .from('nominations')
-            .select('user_id')
-            .eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__)
-            .eq('nominee_email', nomineeEmail)
-            .single();
-
-        if (existingUser?.user_id) {
-            // User already has an account - send password reset instead
-            const { data, error } = await supabase.auth.resetPasswordForEmail(
-                nomineeEmail,
-                {
-                    redirectTo: window.location.origin + '/set-password-profile-nominee.html'
-                }
-            );
-            
-            if (error) throw error;
-            console.log('✅ Password reset sent to existing user');
-            return { success: true, message: 'Password reset email sent!' };
-        }
-
-        // Step 1: Invite user via Supabase Auth
-        const { data: authData, error: authError } = await supabase.auth.admin.inviteUserByEmail(
-            nomineeEmail,
-            {
-                data: {
-                    nominee_name: nomineeName,
-                    category: category,
-                    invited_at: new Date().toISOString()
-                }
-            }
-        );
-
-        if (authError) {
-            console.error('❌ Auth Error:', authError);
-            
-            // If user already exists, send password reset
-            if (authError.message.includes('already registered')) {
-                const { data, error } = await supabase.auth.resetPasswordForEmail(
-                    nomineeEmail,
-                    {
-                        redirectTo: window.location.origin + '/set-password-profile-nominee.html'
-                    }
-                );
-                if (error) throw error;
-                return { success: true, message: 'Password reset sent to existing user!' };
-            }
-            
-            throw authError;
-        }
-
-        console.log('✅ Invitation sent successfully to:', nomineeEmail);
-        return { success: true, message: 'Invitation sent successfully!' };
-
-    } catch (error) {
-        console.error('❌ Invitation failed:', error);
-        return { success: false, error: error.message };
-    }
-}
-
-// Function to send invitations to all finalists
-async function sendInvitationsToFinalists() {
-    // Get all finalists
-    const { data: finalists, error } = await supabase
-        .from('nominations')
-        .select('*')
-        .eq('stage', 'finalist');
-
-    if (error) {
-        console.error('Error fetching finalists:', error);
-        alert('Could not fetch finalists.');
-        return;
-    }
-
-    if (!finalists || finalists.length === 0) {
-        alert('No finalists found.');
-        return;
-    }
-
-    // Group by nominee name to avoid duplicates
-    const uniqueNominees = new Map();
-    finalists.forEach(nom => {
-        const key = nom.nominee_name.trim().toLowerCase().replace(/\s+/g, ' ');
-        if (!uniqueNominees.has(key)) {
-            uniqueNominees.set(key, {
+                id: nom.id,
                 name: nom.nominee_name.trim(),
                 email: nom.nominee_email,
                 category: nom.category
@@ -2649,11 +2461,7 @@ async function sendInvitationsToFinalists() {
     let failCount = 0;
 
     for (const nominee of nomineeList) {
-        const result = await sendInvitationToNominee(
-            nominee.email,
-            nominee.name,
-            nominee.category
-        );
+        const result = await sendInvitationToNominee(nominee.id);
 
         if (result.success) {
             successCount++;
