@@ -685,22 +685,21 @@ navItems.forEach(item => {
         const setText = (id, value) => { const el = document.getElementById(id); if (el) el.textContent = value; };
         document.getElementById('refresh-dashboard')?.addEventListener('click', loadOverview);
         try {
-            const [n,c,verified,pending,setting] = await Promise.all([
+            const [n,c,verified,pending,cycleResult] = await Promise.all([
                 supabase.from('nominations').select('id', {count:'exact',head:true}).eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__),
                 supabase.from('award_cycle_categories').select('id', {count:'exact',head:true}).eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__),
                 supabase.from('nominations').select('id', {count:'exact',head:true}).eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__).eq('status','verified'),
                 supabase.from('nominations').select('id', {count:'exact',head:true}).eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__).eq('status','pending'),
-                supabase.from('settings').select('key,value').in('key',['voting_open','voting_start_time','voting_close_time','voting_control_mode'])
+                supabase.from('award_cycles').select('voting_open,voting_start_at,voting_end_at,voting_control_mode').eq('id',window.__ACTIVE_AWARD_CYCLE_ID__).single()
             ]);
-            const failed=[n,c,verified,pending,setting].find(result=>result.error); if(failed)throw failed.error;
+            const failed=[n,c,verified,pending,cycleResult].find(result=>result.error); if(failed)throw failed.error;
             setText('stat-total-nominations',n.count??0); setText('stat-categories',c.count??0);
-            // Count pending records by their actual status; do not infer them as total minus verified.
             setText('stat-verified',verified.count??0); setText('stat-pending',pending.count??0);
-            const settingMap = new Map((setting.data || []).map(item => [item.key, item.value]));
-            const enabled = String(settingMap.get('voting_open')).toLowerCase() === 'true';
-            const mode = settingMap.get('voting_control_mode') === 'scheduled' ? 'scheduled' : 'manual';
-            const starts = Date.parse(settingMap.get('voting_start_time') || '');
-            const closes = Date.parse(settingMap.get('voting_close_time') || '');
+            const cycleSettings = cycleResult.data;
+            const enabled = !!cycleSettings.voting_open;
+            const mode = cycleSettings.voting_control_mode === 'scheduled' ? 'scheduled' : 'manual';
+            const starts = Date.parse(cycleSettings.voting_start_at || '');
+            const closes = Date.parse(cycleSettings.voting_end_at || '');
             const validSchedule = Number.isFinite(starts) && Number.isFinite(closes) && starts < closes;
             const open = mode === 'scheduled'
                 ? enabled && validSchedule && Date.now() >= starts && Date.now() < closes
