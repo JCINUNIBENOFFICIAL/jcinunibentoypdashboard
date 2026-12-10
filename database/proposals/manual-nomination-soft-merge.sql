@@ -149,20 +149,14 @@ as $nominee_similarity$
 declare
   v_left text := pg_catalog.btrim(pg_catalog.regexp_replace(
     pg_catalog.regexp_replace(
-      pg_catalog.lower(pg_catalog.regexp_replace(
-        normalize(pg_catalog.btrim(coalesce(p_left, '')), NFKD),
-        U&'[\\0300-\\036F]', '', 'g'
-      )),
+      pg_catalog.lower(normalize(pg_catalog.btrim(coalesce(p_left, '')), NFKD)),
       '[^a-z0-9 ]', ' ', 'g'
     ),
     '[[:space:]]+', ' ', 'g'
   ));
   v_right text := pg_catalog.btrim(pg_catalog.regexp_replace(
     pg_catalog.regexp_replace(
-      pg_catalog.lower(pg_catalog.regexp_replace(
-        normalize(pg_catalog.btrim(coalesce(p_right, '')), NFKD),
-        U&'[\\0300-\\036F]', '', 'g'
-      )),
+      pg_catalog.lower(normalize(pg_catalog.btrim(coalesce(p_right, '')), NFKD)),
       '[^a-z0-9 ]', ' ', 'g'
     ),
     '[[:space:]]+', ' ', 'g'
