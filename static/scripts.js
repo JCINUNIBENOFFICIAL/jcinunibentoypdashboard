@@ -2552,6 +2552,7 @@ async function sendInvitationToNominee(nomineeEmail, nomineeName, category) {
         const { data: existingUser } = await supabase
             .from('nominations')
             .select('user_id')
+            .eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__)
             .eq('nominee_email', nomineeEmail)
             .single();
 
