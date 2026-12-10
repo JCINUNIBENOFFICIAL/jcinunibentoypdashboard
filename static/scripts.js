@@ -2125,7 +2125,8 @@ function openEditFinalistModal(name, ids) {
 
         const groupArray = Object.values(groups);
         if (groupArray.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="4" style="padding:15px; color:var(--text-muted); text-align:center;">No nominees match your filters.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="5" style="padding:15px; color:var(--text-muted); text-align:center;">No nominees match your filters.</td></tr>';
+            await loadNominationMergeHistoryPanel();
             return;
         }
 
@@ -2142,13 +2143,25 @@ function openEditFinalistModal(name, ids) {
             <td style="padding: 15px; border-bottom: 1px solid var(--bg-slate); font-size: 13px;">
                 ${new Date(group.lastDate).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })}
             </td>
+            <td class="nominee-merge-status-cell" style="padding: 15px; border-bottom: 1px solid var(--bg-slate); font-size: 12px;"></td>
             <td style="padding: 15px; border-bottom: 1px solid var(--bg-slate);">
                 <button class="view-btn view-group-trigger" data-name="${group.displayName}">View Submissions</button>
             </td>
         `;
             tr.querySelector('.nominee-name-cell').textContent = group.displayName;
+            const groupPrimaryIds = new Set((allNoms || [])
+                .map(record => Number(record.merged_into_id)).filter(id => Number.isInteger(id) && id > 0));
+            const duplicateCount = group.records.filter(record => Number(record.merged_into_id) > 0).length;
+            const primaryCount = group.records.filter(record => groupPrimaryIds.has(Number(record.id))).length;
+            const unmergedCount = group.records.length - duplicateCount - primaryCount;
+            const statusParts = [];
+            if (primaryCount) statusParts.push('<span style="display:inline-block;padding:3px 6px;border-radius:10px;background:#dcfce7;color:#166534;margin:2px;">' + primaryCount + ' Primary</span>');
+            if (duplicateCount) statusParts.push('<span style="display:inline-block;padding:3px 6px;border-radius:10px;background:#fef3c7;color:#92400e;margin:2px;">' + duplicateCount + ' Merged</span>');
+            if (unmergedCount) statusParts.push('<span style="display:inline-block;padding:3px 6px;border-radius:10px;background:var(--bg-slate);color:var(--text-muted);margin:2px;">' + unmergedCount + ' Unmerged</span>');
+            tr.querySelector('.nominee-merge-status-cell').innerHTML = statusParts.join('') || '—';
             tbody.appendChild(tr);
         });
+        await loadNominationMergeHistoryPanel();
 
     }
 
@@ -2796,6 +2809,82 @@ async function adminMergeRequest(method, body) {
     if (!data?.success) throw new Error(data?.error || 'The merge request could not be completed.');
     return data;
 }
+async function loadNominationMergeHistoryPanel() {
+    const summary = document.getElementById('nomination-merge-status-summary');
+    const history = document.getElementById('nomination-merge-history-list');
+    const countLabel = document.getElementById('nomination-merge-history-count');
+    if (!summary || !history) return;
+
+    const nominations = window.__ALL_NOMINATIONS__ || [];
+    const primaryIds = new Set(nominations.map(record => Number(record.merged_into_id))
+        .filter(id => Number.isInteger(id) && id > 0));
+    const duplicateCount = nominations.filter(record => Number(record.merged_into_id) > 0).length;
+    const primaryCount = nominations.filter(record => primaryIds.has(Number(record.id))).length;
+    const standaloneCount = Math.max(0, nominations.length - duplicateCount - primaryCount);
+
+    summary.innerHTML = [
+        ['Total nominations', nominations.length, 'var(--jci-blue)'],
+        ['Primary records', primaryCount, '#166534'],
+        ['Merged duplicates', duplicateCount, '#b45309'],
+        ['Unmerged records', standaloneCount, 'var(--text-muted)']
+    ].map(([label, value, color]) =>
+        '<div style="padding:12px;background:var(--bg-slate);border-radius:8px;">' +
+        '<div style="font-size:11px;color:var(--text-muted);">' + escapeHTML(label) + '</div>' +
+        '<strong style="display:block;font-size:22px;margin-top:4px;color:' + color + ';">' +
+        escapeHTML(value) + '</strong></div>'
+    ).join('');
+
+    history.innerHTML = '<p style="color:var(--text-muted);font-size:13px;">Loading merge history…</p>';
+    try {
+        const result = await adminMergeRequest('GET');
+        if (!result.ready) {
+            history.innerHTML = '<p style="padding:12px;background:var(--bg-slate);border-radius:8px;font-size:13px;">' +
+                escapeHTML(result.message || 'Merge history is currently unavailable.') + '</p>';
+            if (countLabel) countLabel.textContent = 'Unavailable';
+            return;
+        }
+
+        const auditRows = result.data || [];
+        if (countLabel) countLabel.textContent = auditRows.length + ' recorded action(s)';
+        if (!auditRows.length) {
+            history.innerHTML = '<p style="padding:12px;background:var(--bg-slate);border-radius:8px;color:var(--text-muted);font-size:13px;">No merge actions have been recorded yet.</p>';
+            return;
+        }
+
+        const byId = new Map(nominations.map(record => [Number(record.id), record]));
+        history.innerHTML = auditRows.slice(0, 8).map(item => {
+            const primary = byId.get(Number(item.primary_nomination_id));
+            const duplicateNames = (item.duplicate_nomination_ids || []).map(id => {
+                const duplicate = byId.get(Number(id));
+                return ' #' + escapeHTML(id) + ' ' + escapeHTML(duplicate?.nominee_name || 'Nomination');
+            }).join(' · ');
+            const reversed = Boolean(item.undone_at);
+            return '<article style="border:1px solid var(--border-color);border-radius:8px;padding:12px;margin-bottom:8px;">' +
+                '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">' +
+                '<strong style="font-size:13px;">Merge #' + escapeHTML(item.id) + ' · ' +
+                escapeHTML(primary?.nominee_name || ('Primary #' + item.primary_nomination_id)) + '</strong>' +
+                '<span class="status-badge" style="background:' + (reversed ? '#e5e7eb' : '#dcfce7') +
+                ';color:' + (reversed ? '#374151' : '#166534') + ';">' + (reversed ? 'Reversed' : 'Active') + '</span></div>' +
+                '<div style="font-size:12px;color:var(--text-muted);margin-top:6px;">' +
+                escapeHTML(primary?.category || 'Category unavailable') + ' · Primary #' +
+                escapeHTML(item.primary_nomination_id) + '</div>' +
+                '<div style="font-size:12px;margin-top:6px;">Duplicates:' + (duplicateNames || ' None listed') + '</div>' +
+                '<div style="font-size:12px;color:var(--text-muted);margin-top:6px;">Reason: ' +
+                escapeHTML(item.merge_reason || 'Not recorded') + '</div>' +
+                '<div style="font-size:11px;color:var(--text-muted);margin-top:6px;">' +
+                escapeHTML(item.performed_at ? new Date(item.performed_at).toLocaleString() : 'Date unavailable') +
+                (reversed ? ' · Reversed ' + escapeHTML(new Date(item.undone_at).toLocaleString()) : '') +
+                '</div></article>';
+        }).join('') + (auditRows.length > 8
+            ? '<p style="font-size:12px;color:var(--text-muted);">Showing the 8 most recent of ' + auditRows.length + ' actions. Open Manage / Reverse to view the full history.</p>'
+            : '');
+    } catch (error) {
+        history.innerHTML = '<p style="color:#b45309;font-size:13px;">Could not load merge history: ' +
+            escapeHTML(error.message) + '</p>';
+        if (countLabel) countLabel.textContent = 'Load failed';
+    }
+}
+
 async function showNominationMergeHistory() {
     document.getElementById('modal-title').textContent = 'Nomination Merge History';
     document.getElementById('modal-subtitle').textContent = 'Audited administrator actions';
@@ -2814,8 +2903,11 @@ async function showNominationMergeHistory() {
         document.getElementById('modal-data').innerHTML = rows.length ? rows.map(item =>
             '<div style="border:1px solid var(--border-color);border-radius:8px;padding:12px;margin-bottom:10px;">' +
             '<strong>Merge #' + escapeHTML(item.id) + '</strong> · Primary #' + escapeHTML(item.primary_nomination_id) +
+            '<div style="font-size:12px;color:var(--text-muted);margin-top:5px;">Primary nominee: ' +
+            escapeHTML((window.__NOMINATIONS_MAP__ || {})[item.primary_nomination_id]?.nominee_name || 'Name unavailable') + '</div>' +
             '<div style="font-size:12px;color:var(--text-muted);margin-top:5px;">Duplicates: ' +
-            escapeHTML((item.duplicate_nomination_ids || []).join(', ')) + '</div>' +
+            escapeHTML((item.duplicate_nomination_ids || []).map(id => '#' + id + ' ' +
+                ((window.__NOMINATIONS_MAP__ || {})[id]?.nominee_name || 'Name unavailable')).join(' · ')) + '</div>' +
             '<div style="font-size:12px;margin-top:5px;">Reason: ' + escapeHTML(item.merge_reason || 'Not recorded') + '</div>' +
             '<div style="font-size:12px;color:var(--text-muted);margin-top:5px;">' +
             escapeHTML(item.performed_at ? new Date(item.performed_at).toLocaleString() : '') +
@@ -3161,6 +3253,14 @@ if (e.target.classList.contains('view-nominee-finalist') || e.target.closest('.v
             return;
         }
 
+        if (e.target.closest('#refresh-nomination-merge-history-btn')) {
+            await loadNominationMergeHistoryPanel();
+            return;
+        }
+        if (e.target.closest('#open-nomination-merge-history-btn')) {
+            await showNominationMergeHistory();
+            return;
+        }
         if (e.target.closest('.merge-history-btn')) {
             await showNominationMergeHistory();
             return;
