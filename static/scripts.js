@@ -141,53 +141,87 @@ async function loadSettingsPage() {
     const votingToggle = root.querySelector('#settings-voting-open');
     const saveButton = root.querySelector('#save-platform-settings');
     const refreshButton = root.querySelector('#refresh-platform-settings');
+    const yearInput = root.querySelector('#settings-new-award-year');
+    const createButton = root.querySelector('#create-award-cycle');
+    const cycleName = root.querySelector('#settings-active-cycle-name');
+    const cycleStatus = root.querySelector('#settings-active-cycle-status');
+    const categoryCount = root.querySelector('#settings-cycle-category-count');
     const setStatus = (message, isError = false) => {
         if (!status) return;
         status.textContent = message;
         status.style.color = isError ? '#b91c1c' : 'var(--text-muted)';
     };
-    const setBusy = busy => [nominationToggle, votingToggle, saveButton, refreshButton]
+    const setBusy = busy => [nominationToggle, votingToggle, saveButton, refreshButton, yearInput, createButton]
         .forEach(el => { if (el) el.disabled = busy; });
     const load = async () => {
         setBusy(true);
-        setStatus('Loading platform settings…');
+        setStatus('Loading active award cycle…');
         try {
-            const { data, error } = await supabase.from('settings')
-                .select('key,value')
-                .in('key', ['nominations_open', 'voting_open', 'voting_start_time', 'voting_close_time', 'voting_control_mode']);
+            const { data: cycle, error } = await supabase.from('award_cycles')
+                .select('id,year,name,status,nominations_open,voting_open,nominations_start_at,nominations_end_at,voting_start_at,voting_end_at')
+                .eq('status', 'active').single();
             if (error) throw error;
-            const values = new Map((data || []).map(item => [item.key, item.value]));
-            if (!values.has('nominations_open') || !values.has('voting_open')) {
-                throw new Error('Required platform settings are missing. No settings were changed.');
-            }
-            nominationToggle.checked = values.get('nominations_open') === 'true';
-            votingToggle.checked = values.get('voting_open') === 'true';
-            root.querySelector('#settings-voting-start').textContent = values.get('voting_start_time') || 'Not configured';
-            root.querySelector('#settings-voting-close').textContent = values.get('voting_close_time') || 'Not configured';
-            root.querySelector('#settings-voting-mode').textContent = values.get('voting_control_mode') || 'Not configured';
-            setStatus('Settings loaded. Changes are saved only when you select Save Settings.');
+            window.__ACTIVE_AWARD_CYCLE__ = cycle;
+            window.__ACTIVE_AWARD_CYCLE_ID__ = cycle.id;
+            nominationToggle.checked = !!cycle.nominations_open;
+            votingToggle.checked = !!cycle.voting_open;
+            cycleName.textContent = cycle.name + ' (' + cycle.year + ')';
+            cycleStatus.textContent = cycle.status;
+            const { count, error: countError } = await supabase.from('award_cycle_categories')
+                .select('id', { count: 'exact', head: true }).eq('cycle_id', cycle.id);
+            if (countError) throw countError;
+            categoryCount.textContent = String(count || 0);
+            root.querySelector('#settings-voting-start').textContent = cycle.voting_start_at || 'Not configured';
+            root.querySelector('#settings-voting-close').textContent = cycle.voting_end_at || 'Not configured';
+            root.querySelector('#settings-voting-mode').textContent = cycle.voting_start_at && cycle.voting_end_at ? 'Scheduled' : 'Manual';
+            setStatus('Active award cycle loaded. Changes are saved only when you select Save Settings.');
         } catch (error) {
-            console.error('Platform settings could not be loaded:', error);
-            setStatus('Unable to load settings: ' + error.message, true);
+            console.error('Award cycle settings could not be loaded:', error);
+            setStatus('Unable to load award cycle: ' + error.message, true);
         } finally { setBusy(false); }
     };
     if (saveButton && !saveButton.dataset.bound) {
         saveButton.dataset.bound = 'true';
         saveButton.addEventListener('click', async () => {
-            if (!window.confirm('Save the nomination and voting controls? This affects the live platform immediately.')) return;
+            if (!window.__ACTIVE_AWARD_CYCLE_ID__) return setStatus('No active award cycle is loaded.', true);
+            if (!window.confirm('Save nomination and voting controls for the active award year?')) return;
             setBusy(true);
-            setStatus('Saving platform settings…');
+            setStatus('Saving active-year settings…');
             try {
-                for (const [key, value] of [['nominations_open', nominationToggle.checked], ['voting_open', votingToggle.checked]]) {
-                    const { data, error } = await supabase.from('settings')
-                        .update({ value: String(value) }).eq('key', key).select('key').maybeSingle();
-                    if (error) throw error;
-                    if (!data) throw new Error('No update was confirmed for ' + key + '. Check administrator permissions.');
-                }
-                setStatus('Settings saved successfully.');
+                const { data, error } = await supabase.from('award_cycles')
+                    .update({ nominations_open: nominationToggle.checked, voting_open: votingToggle.checked })
+                    .eq('id', window.__ACTIVE_AWARD_CYCLE_ID__).eq('status', 'active')
+                    .select('id').maybeSingle();
+                if (error) throw error;
+                if (!data) throw new Error('No active award cycle was updated. Refresh and try again.');
+                setStatus('Active-year settings saved successfully.');
             } catch (error) {
-                console.error('Platform settings save failed:', error);
-                setStatus('Settings were not fully saved: ' + error.message + '. Reload and verify each value before trying again.', true);
+                console.error('Award cycle settings save failed:', error);
+                setStatus('Settings were not saved: ' + error.message, true);
+            } finally { setBusy(false); }
+        });
+    }
+    if (createButton && !createButton.dataset.bound) {
+        createButton.dataset.bound = 'true';
+        createButton.addEventListener('click', async () => {
+            const year = Number(yearInput?.value);
+            if (!Number.isInteger(year) || year < 2000 || year > 2200) {
+                setStatus('Enter a valid award year between 2000 and 2200.', true);
+                return;
+            }
+            if (!window.confirm('Create TOYP ' + year + '? It will automatically become active, close the current cycle, and copy the current categories.')) return;
+            setBusy(true);
+            setStatus('Creating new award cycle and copying categories…');
+            try {
+                const { data, error } = await supabase.rpc('create_award_cycle', { p_year: year, p_name: 'TOYP Awards ' + year });
+                if (error) throw error;
+                if (!data) throw new Error('The database did not return the new cycle ID.');
+                yearInput.value = '';
+                await load();
+                setStatus('TOYP ' + year + ' is now active. Its categories were copied from the previous active cycle.');
+            } catch (error) {
+                console.error('Award cycle creation failed:', error);
+                setStatus('New award cycle was not created: ' + error.message, true);
             } finally { setBusy(false); }
         });
     }
@@ -426,6 +460,15 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
     const contentArea = document.getElementById('content-area');
     const navItems = document.querySelectorAll('.nav-item');
+    async function ensureActiveAwardCycle() {
+        const { data, error } = await supabase.from('award_cycles')
+            .select('id,year,name,status,nominations_open,voting_open,nominations_start_at,nominations_end_at,voting_start_at,voting_end_at')
+            .eq('status', 'active').single();
+        if (error) throw error;
+        window.__ACTIVE_AWARD_CYCLE__ = data;
+        window.__ACTIVE_AWARD_CYCLE_ID__ = data.id;
+        return data;
+    }
     const modal = document.getElementById('detailsModal');
     // voting timer logic
     let timerInterval;
@@ -518,6 +561,13 @@ document.addEventListener('DOMContentLoaded', async () => {
             document.getElementById('voting-timer').textContent = "00:00:00";
         }
     });
+
+    try { await ensureActiveAwardCycle(); }
+    catch (cycleError) {
+        console.error('No active award cycle could be loaded:', cycleError);
+        contentArea.innerHTML = '<div class="card"><h3>Award cycle unavailable</h3><p>The dashboard cannot safely load year-specific records until an active award cycle is configured.</p></div>';
+        return;
+    }
 
     // Default View
     await loadOverview();
@@ -636,10 +686,10 @@ navItems.forEach(item => {
         document.getElementById('refresh-dashboard')?.addEventListener('click', loadOverview);
         try {
             const [n,c,verified,pending,setting] = await Promise.all([
-                supabase.from('nominations').select('id', {count:'exact',head:true}),
-                supabase.from('categories').select('id', {count:'exact',head:true}),
-                supabase.from('nominations').select('id', {count:'exact',head:true}).eq('status','verified'),
-                supabase.from('nominations').select('id', {count:'exact',head:true}).eq('status','pending'),
+                supabase.from('nominations').select('id', {count:'exact',head:true}).eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__),
+                supabase.from('award_cycle_categories').select('id', {count:'exact',head:true}).eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__),
+                supabase.from('nominations').select('id', {count:'exact',head:true}).eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__).eq('status','verified'),
+                supabase.from('nominations').select('id', {count:'exact',head:true}).eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__).eq('status','pending'),
                 supabase.from('settings').select('key,value').in('key',['voting_open','voting_start_time','voting_close_time','voting_control_mode'])
             ]);
             const failed=[n,c,verified,pending,setting].find(result=>result.error); if(failed)throw failed.error;
@@ -765,11 +815,11 @@ navItems.forEach(item => {
         if (emptyState) emptyState.classList.add('hidden');
 
         // Build query – try ordering by display_order, fallback to created_at
-        let query = supabase.from('categories').select('*');
+        let query = supabase.from('award_cycle_categories').select('*').eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__);
         try {
             const { data: test, error: testErr } = await supabase
-                .from('categories')
-                .select('display_order')
+                .from('award_cycle_categories')
+                .select('display_order').eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__)
                 .limit(1);
             if (!testErr) {
                 query = query.order('display_order', { ascending: true });
@@ -796,7 +846,7 @@ navItems.forEach(item => {
         let categoryCountsAvailable = true;
         try {
             const allNominations = await fetchAllRows(() =>
-                supabase.from('nominations').select('category')
+                supabase.from('nominations').select('category').eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__)
             );
             allNominations.forEach(nom => {
                 const rawCategory = String(nom.category || '').trim();
@@ -981,11 +1031,11 @@ navItems.forEach(item => {
     async function loadFinalists() {
         // Fetch categories and finalists
         const [{ data: categories, error: catErr }, finalistResult, approvedResult] = await Promise.all([
-            supabase.from('categories').select('*').order('display_order', { ascending: true }),
-            fetchAllRows(() => supabase.from('nominations').select('*').eq('stage', 'finalist').order('id', { ascending: true }))
+            supabase.from('award_cycle_categories').select('*').eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__).order('display_order', { ascending: true }),
+            fetchAllRows(() => supabase.from('nominations').select('*').eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__).eq('stage', 'finalist').order('id', { ascending: true }))
                 .then(data => ({ data, error: null }))
                 .catch(error => ({ data: null, error })),
-            supabase.from('finalists').select('id', { count: 'exact', head: true })
+            supabase.from('finalists').select('id', { count: 'exact', head: true }).eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__)
         ]);
 
         if (catErr) console.error('Failed to load categories', catErr);
@@ -1015,7 +1065,8 @@ navItems.forEach(item => {
                     const { count } = await supabase
                         .from('nominations')
                         .select('*', { count: 'exact', head: true })
-                        .eq('category', cat.name);
+                        .eq('category', cat.name)
+                        .eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__);
                     nomineeCount = count || 0;
                 } catch (e) { /* ignore */ }
 
@@ -1076,8 +1127,9 @@ async function loadResults() {
         const [nominees, categories, summaryResult] = await Promise.all([
             fetchAllRows(() => supabase.from('nominations')
                 .select('id, nominee_name, category, status, ready_for_voting')
+                .eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__)
                 .eq('ready_for_voting', true)),
-            fetchAllRows(() => supabase.from('categories').select('name')),
+            fetchAllRows(() => supabase.from('award_cycle_categories').select('name').eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__)),
             fetchCombinedAdminVotingSummary()
         ]);
         if (summaryResult.error || !summaryResult.data) {
@@ -2142,14 +2194,15 @@ function openEditFinalistModal(name, ids) {
 
     async function allCategoriesHaveFinalists() {
         const { data: categories, error } = await supabase
-            .from('categories')
-            .select('name');
+            .from('award_cycle_categories')
+            .select('name').eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__);
         if (error || !categories) return false;
 
         for (const cat of categories) {
             const { count, error: countErr } = await supabase
                 .from('nominations')
                 .select('*', { count: 'exact', head: true })
+                .eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__)
                 .eq('stage', 'finalist')
                 .eq('category', cat.name);
             if (countErr || (count || 0) === 0) return false;
@@ -2166,6 +2219,7 @@ function openEditFinalistModal(name, ids) {
         const { data: allNoms, error } = await supabase
             .from('nominations')
             .select('*')
+            .eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__)
             .order('created_at', { ascending: false })
             .limit(10000);
 
@@ -2313,8 +2367,9 @@ function openEditFinalistModal(name, ids) {
 
     try {
         const { data: categories, error } = await supabase
-            .from('categories')
+            .from('award_cycle_categories')
             .select('name')
+            .eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__)
             .order('display_order', { ascending: true });
 
         // Keep the existing options if the categories table is empty or unavailable.
@@ -2415,6 +2470,7 @@ async function sendInvitationsToFinalists() {
     const { data: finalists, error } = await supabase
         .from('nominations')
         .select('*')
+        .eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__)
         .eq('stage', 'finalist');
 
     if (error) {
