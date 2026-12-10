@@ -15,7 +15,7 @@ export function json(data: unknown, status = 200) {
 
 export async function requireAdmin(req: Request) {
   const authorization = req.headers.get("Authorization") ?? "";
-  const token = authorization.replace(/^Bearer\\s+/i, "");
+  const token = authorization.replace(/^Bearer\s+/i, "");
   if (!token || token === authorization) return { error: json({ error: "Authentication required." }, 401) };
 
   const url = Deno.env.get("SUPABASE_URL");
