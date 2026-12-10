@@ -1,4 +1,4 @@
-import { corsHeaders, json, requireAdmin, sendGmailMessage } from "../_shared/gmail.ts";
+import { corsHeaders, json, requireAdmin, sendResendEmail } from "../_shared/resend.ts";
 
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
@@ -12,10 +12,14 @@ Deno.serve(async (req: Request) => {
     const subject = String(body.subject ?? "").trim();
     const textBody = String(body.text ?? "");
     const htmlBody = typeof body.html === "string" ? body.html : undefined;
-    if (!to || !subject || !textBody) return json({ error: "Recipient, subject, and text body are required." }, 400);
-    if (subject.length > 200 || textBody.length > 50000 || (htmlBody?.length ?? 0) > 100000) return json({ error: "Email content exceeds the allowed size." }, 400);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to) || !subject || !textBody) {
+      return json({ error: "A valid recipient, subject, and text body are required." }, 400);
+    }
+    if (subject.length > 200 || textBody.length > 50000 || (htmlBody?.length ?? 0) > 100000) {
+      return json({ error: "Email content exceeds the allowed size." }, 400);
+    }
 
-    const result = await sendGmailMessage({ to, subject, text: textBody, html: htmlBody });
+    const result = await sendResendEmail({ to, subject, text: textBody, html: htmlBody });
     return json({ success: true, messageId: result.id, to: result.to });
   } catch (error) {
     console.error("send-platform-email failed:", error);
