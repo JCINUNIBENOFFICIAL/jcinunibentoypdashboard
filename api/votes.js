@@ -1,15 +1,12 @@
-import supabase from './_supabase.js';
-
 export default async function handler(req, res) {
-  if (req.method !== 'POST') {
-    res.setHeader('Allow', 'POST');
-    return res.status(405).end();
-  }
+  res.setHeader('Allow', 'POST');
+  if (req.method !== 'POST') return res.status(405).end();
 
-  const { nomination_id, voter_email } = req.body || {};
-  if (!nomination_id || !voter_email) return res.status(400).json({ success: false, error: 'nomination_id and voter_email required' });
-
-  const { data, error } = await supabase.from('votes').insert([{ nomination_id, voter_email }]);
-  if (error) return res.status(500).json({ success: false, error });
-  return res.json({ success: true, data });
+  // Legacy email-based voting is retired. Public voting must use the
+  // cycle-aware public-browser-voting Edge Function, which validates
+  // the active award cycle and prevents duplicate votes per category.
+  return res.status(410).json({
+    success: false,
+    error: 'This voting endpoint has been retired. Please use the official TOYP voting page.'
+  });
 }
