@@ -1562,3 +1562,87 @@ body.dashboard-body {
   html { scroll-behavior: auto; }
   *, *::before, *::after { transition-duration: .01ms !important; animation-duration: .01ms !important; }
 }
+
+
+/* TOYP OVERVIEW — executive awards layout */
+.overview-page { display:flex; flex-direction:column; gap:24px; }
+.overview-hero {
+  position:relative; isolation:isolate; overflow:hidden;
+  display:flex; align-items:center; justify-content:space-between; gap:24px;
+  min-height:190px; padding:32px clamp(22px,4vw,42px);
+  border-radius:20px; color:#fff;
+  background:linear-gradient(112deg,#101b35 0%,#17294a 58%,#263b5e 100%);
+  box-shadow:0 16px 38px rgba(16,27,53,.15);
+}
+.overview-hero::before,.overview-hero::after {
+  content:""; position:absolute; z-index:-1; border:1px solid rgba(197,161,91,.2); border-radius:50%;
+}
+.overview-hero::before { width:330px;height:330px;right:5%;top:-210px; }
+.overview-hero::after { width:230px;height:230px;right:13%;bottom:-180px; }
+.overview-hero-copy { position:relative;z-index:1; }
+.overview-eyebrow,.overview-kicker {
+  display:inline-flex;align-items:center;gap:7px;
+  color:#c5a15b;font-size:10px;font-weight:800;letter-spacing:.15em;
+}
+.overview-hero h1 { color:#fff;font-size:clamp(25px,3vw,36px);font-weight:800;letter-spacing:-.05em;margin:12px 0 7px; }
+.overview-hero p { color:#d0d8e5;font-size:13px;line-height:1.7; }
+.overview-refresh { position:relative;z-index:1;background:#c5a15b !important;border-color:#c5a15b !important;color:#18243b !important;white-space:nowrap; }
+.overview-refresh:hover { background:#d8b875 !important;border-color:#d8b875 !important; }
+.overview-hero-mark { position:absolute;right:9%;top:50%;transform:translateY(-50%) rotate(-12deg);font-size:150px;color:rgba(197,161,91,.11);pointer-events:none; }
+.overview-section { display:flex;flex-direction:column;gap:15px; }
+.overview-section-heading { display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:4px; }
+.overview-section-heading h2 { color:#101b35;font-size:19px;font-weight:800;letter-spacing:-.035em;margin-top:5px; }
+.overview-section-heading p { color:#777b86;font-size:12px;margin-top:5px; }
+.overview-live-note { display:inline-flex;align-items:center;gap:8px;color:#777b86;font-size:11px;font-weight:650; }
+.overview-live-dot { width:7px;height:7px;border-radius:50%;background:#399b70;box-shadow:0 0 0 4px rgba(57,155,112,.12); }
+.overview-stats-grid { margin:0 !important;grid-template-columns:repeat(3,minmax(0,1fr)); }
+.overview-stat-card { position:relative;min-height:124px;overflow:hidden; }
+.overview-stat-card .stat-info { position:relative;z-index:1; }
+.overview-stat-icon { width:44px;height:44px;flex:0 0 44px;display:grid;place-items:center;border-radius:13px;background:#f5eedf;color:#a78342;font-size:23px; }
+.overview-stat-primary { border-top:3px solid #c5a15b !important; }
+.overview-stat-primary .overview-stat-icon { background:#f5eedf;color:#9b7738; }
+.overview-voting-stat .overview-stat-icon { background:#edf5f0;color:#438866; }
+.overview-actions-card,.overview-system-card,.overview-activity-card { margin:0 !important; }
+.overview-quick-actions { margin-top:20px;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px; }
+.overview-quick-actions .dashboard-action {
+  position:relative;display:flex;align-items:center;gap:12px;text-align:left;
+  min-height:68px;padding:13px 14px;border:1px solid #eeeae2;border-radius:12px;
+  background:#fff;color:#26344d;font-size:12px;font-weight:750;
+}
+.overview-quick-actions .dashboard-action:hover { background:#fcfaf6;border-color:#d9c79f;transform:translateY(-2px);box-shadow:0 8px 18px rgba(16,27,53,.06); }
+.overview-action-icon { width:36px;height:36px;display:grid;place-items:center;flex:0 0 36px;border-radius:10px;background:#f5eedf;color:#98743a;font-size:19px; }
+.overview-action-arrow { margin-left:auto;color:#a3a6ad;font-size:18px; }
+.overview-system-grid { gap:12px; }
+.overview-system-grid > div { padding:17px 18px;border:1px solid #eeeae2;border-radius:12px;background:#fcfbf8; }
+.overview-system-grid strong { color:#777b86;font-size:10px;font-weight:800;letter-spacing:.09em;text-transform:uppercase; }
+.overview-system-grid p { color:#18243b;font-size:14px;font-weight:750;margin-top:8px; }
+.overview-activity-heading { margin-bottom:18px; }
+.overview-activity-heading .view-btn { display:inline-flex;align-items:center;gap:7px; }
+.overview-activity-card .table-responsive { border:0; }
+.overview-activity-card .table-responsive thead th:first-child,
+.overview-activity-card .table-responsive tbody td:first-child { padding-left:16px !important; }
+@media (max-width:1024px) {
+  .overview-stats-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .overview-quick-actions { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+@media (max-width:768px) {
+  .overview-page { gap:18px; }
+  .overview-hero { min-height:0;padding:25px 20px;align-items:flex-start;flex-direction:column;border-radius:16px; }
+  .overview-hero-mark { right:0;top:10%;transform:none;font-size:115px; }
+  .overview-refresh { width:100%; }
+  .overview-section-heading { align-items:flex-start; }
+  .overview-live-note { font-size:10px;white-space:nowrap; }
+  .overview-stats-grid { grid-template-columns:repeat(2,minmax(0,1fr));gap:10px !important; }
+  .overview-stat-card { min-height:106px;padding:15px !important; }
+  .overview-stat-icon { width:34px;height:34px;flex-basis:34px;font-size:18px; }
+  .overview-stat-card .stat-info h2 { font-size:23px; }
+  .overview-quick-actions { grid-template-columns:1fr;gap:9px; }
+  .overview-quick-actions .dashboard-action { min-height:58px; }
+  .overview-system-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .overview-activity-heading { align-items:center; }
+}
+@media (max-width:380px) {
+  .overview-stats-grid { grid-template-columns:1fr; }
+  .overview-system-grid { grid-template-columns:1fr; }
+  .overview-live-note { display:none; }
+}
