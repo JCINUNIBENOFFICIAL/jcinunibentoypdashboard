@@ -1,113 +1,129 @@
 <template>
-    <div class="view-header">
-        <h1>Nominee Management</h1>
-        <div class="header-actions">
-            <button id="export-nominations-btn" class="btn-primary" style="font-size: 12px;">
-                <i class='bx bx-export'></i> Export All
-            </button>
-            <button id="export-filtered-nominations-btn" class="btn-secondary" style="margin-left: 8px; font-size: 12px;">
-                <i class='bx bx-filter-alt'></i> Export Filtered
-            </button>
-            <button id="show-merge-suggestions-btn" class="btn-secondary" style="margin-left: 10px;">
-    <i class='bx bx-group'></i> Review Duplicate Suggestions
-</button>
+    <section class="nominations-page">
+        <div class="nominations-hero">
+            <div>
+                <span class="overview-eyebrow"><i class='bx bxs-award'></i> AWARD CYCLE WORKSPACE</span>
+                <h1>Nominee Management</h1>
+                <p>Review submissions, manage the nomination window and maintain a clear record of duplicate merges.</p>
+            </div>
+            <div class="header-actions nominations-export-actions">
+                <button id="export-nominations-btn" class="btn-primary" style="font-size:12px;">
+                    <i class='bx bx-export'></i> Export All
+                </button>
+                <button id="export-filtered-nominations-btn" class="btn-secondary" style="font-size:12px;">
+                    <i class='bx bx-filter-alt'></i> Export Filtered
+                </button>
+                <button id="show-merge-suggestions-btn" class="btn-secondary">
+                    <i class='bx bx-group'></i> Review Duplicate Suggestions
+                </button>
+            </div>
         </div>
-    </div>
 
-    <!-- Nomination Window Controls -->
-    <div class="card" style="margin-bottom:20px;border-left:5px solid #2563eb;">
-        <h3 style="margin-bottom:8px;">Nomination Window</h3>
-        <p id="nomination-window-status" style="color:var(--text-muted);">Checking nomination status…</p>
-        <div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:12px;">
-            <button class="btn-primary" id="open-nominations-btn" type="button">Open Nominations</button>
-            <button class="btn-warning" id="close-nominations-btn" type="button">Close Nominations</button>
-        </div>
-        <p style="font-size:12px;color:var(--text-muted);margin-top:10px;">This controls new public submissions only. Existing nominations remain available for review.</p>
-    </div>
+        <section class="card nominations-window-card" aria-label="Nomination window controls">
+            <div class="nominations-panel-heading">
+                <div>
+                    <span class="overview-kicker">SUBMISSION SETTINGS</span>
+                    <h2>Nomination Window</h2>
+                    <p id="nomination-window-status" style="color:var(--text-muted);">Checking nomination status…</p>
+                </div>
+                <span class="nominations-panel-icon"><i class='bx bx-calendar-check'></i></span>
+            </div>
+            <div class="nominations-window-actions">
+                <button class="btn-primary" id="open-nominations-btn" type="button">Open Nominations</button>
+                <button class="btn-warning" id="close-nominations-btn" type="button">Close Nominations</button>
+            </div>
+            <p class="nominations-helper"><i class='bx bx-info-circle'></i> This controls new public submissions only. Existing nominations remain available for review.</p>
+        </section>
 
-    <!-- Filter card (same as before, but we'll use them for grouped data) -->
-    <div class="card" style="margin-bottom: 20px; padding: 15px;">
-        <div style="display: flex; gap: 15px; flex-wrap: wrap; align-items: center;">
-            <div style="flex: 1; min-width: 200px;">
-                <label style="font-size: 11px; font-weight: bold; color: var(--text-muted); display: block; margin-bottom: 5px;">
-                    SEARCH NOMINEE
-                </label>
-                <input type="text" id="name-search" placeholder="Type a name…" 
-                    style="width: 100%; padding: 8px; border-radius: 5px; border: 1px solid var(--bg-slate); background: white; font-size: 14px;">
+        <section class="card nominations-filter-card" aria-label="Search and filter nominations">
+            <div class="nominations-panel-heading">
+                <div>
+                    <span class="overview-kicker">FIND RECORDS</span>
+                    <h2>Search &amp; Filters</h2>
+                    <p>Refine the nominee list by name, category or verification status.</p>
+                </div>
+                <span class="nominations-panel-icon"><i class='bx bx-filter-alt'></i></span>
             </div>
-            <div style="flex: 1; min-width: 200px;">
-                <label style="font-size: 11px; font-weight: bold; color: var(--text-muted); display: block; margin-bottom: 5px;">
-                    FILTER BY CATEGORY
-                </label>
-                <select id="category-filter" class="filter-select" style="width: 100%; padding: 8px; border-radius: 5px; border: 1px solid var(--bg-slate); background: white;">
-                    <option value="all">All Categories</option>
-                    <!-- keep your category options -->
-                    <option value="Business and Entrepreneurial Excellence">Business and Entrepreneurial Excellence</option>
-                    <!-- ... all the others ... -->
-                </select>
-            </div>
-            <div style="flex: 1; min-width: 200px;">
-                <label style="font-size: 11px; font-weight: bold; color: var(--text-muted); display: block; margin-bottom: 5px;">
-                    FILTER BY STATUS
-                </label>
-                <select id="status-filter" class="filter-select" style="width: 100%; padding: 8px; border-radius: 5px; border: 1px solid var(--bg-slate); background: white;">
-                    <option value="all">All Statuses</option>
-                    <option value="pending">Pending</option>
-                    <option value="verified">Verified</option>
-                </select>
-            </div>
-            <div style="display: flex; align-items: flex-end; height: 100%;">
-                <div style="display:flex; gap:8px; flex-wrap:wrap;">
-                    <button id="apply-filters-btn" class="view-btn" style="padding: 9px 20px;">Apply Filters</button>
-                    <button id="clear-nomination-filters-btn" class="btn-secondary" style="padding: 9px 14px;">Clear</button>
+            <div class="nominations-filter-grid">
+                <div class="nominations-filter-field">
+                    <label for="name-search">SEARCH NOMINEE</label>
+                    <input type="text" id="name-search" placeholder="Type a name…" style="width:100%;">
+                </div>
+                <div class="nominations-filter-field">
+                    <label for="category-filter">FILTER BY CATEGORY</label>
+                    <select id="category-filter" class="filter-select" style="width:100%;">
+                        <option value="all">All Categories</option>
+                        <!-- keep your category options -->
+                        <option value="Business and Entrepreneurial Excellence">Business and Entrepreneurial Excellence</option>
+                        <!-- ... all the others ... -->
+                    </select>
+                </div>
+                <div class="nominations-filter-field">
+                    <label for="status-filter">FILTER BY STATUS</label>
+                    <select id="status-filter" class="filter-select" style="width:100%;">
+                        <option value="all">All Statuses</option>
+                        <option value="pending">Pending</option>
+                        <option value="verified">Verified</option>
+                    </select>
+                </div>
+                <div class="nominations-filter-actions">
+                    <button id="apply-filters-btn" class="view-btn">Apply Filters</button>
+                    <button id="clear-nomination-filters-btn" class="btn-secondary">Clear</button>
                 </div>
             </div>
-        </div>
-    </div>
+        </section>
 
-    <!-- Nomination merge status and audit history -->
-    <section class="card" id="nomination-merge-history-panel" style="margin:20px 0;padding:18px;">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
-            <div>
-                <h3 style="margin:0 0 4px;">Merge History &amp; Status</h3>
-                <p style="margin:0;color:var(--text-muted);font-size:12px;">Track each nomination's Primary, Merged Duplicate or Unmerged status, alongside the administrator audit trail.</p>
+        <section class="card nominations-merge-card" id="nomination-merge-history-panel">
+            <div class="nominations-panel-heading nominations-merge-heading">
+                <div>
+                    <span class="overview-kicker">RECORD INTEGRITY</span>
+                    <h2>Merge History &amp; Status</h2>
+                    <p>Track each nomination's Primary, Merged Duplicate or Unmerged status, alongside the administrator audit trail.</p>
+                </div>
+                <span class="nominations-panel-icon"><i class='bx bx-git-merge'></i></span>
             </div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <div class="nominations-merge-actions">
                 <button id="refresh-nomination-merge-history-btn" class="btn-secondary" type="button"><i class='bx bx-refresh'></i> Refresh</button>
                 <button id="open-nomination-merge-history-btn" class="btn-primary" type="button"><i class='bx bx-history'></i> Manage / Reverse</button>
             </div>
-        </div>
-        <div id="nomination-merge-status-summary" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-top:16px;">
-            <div style="padding:12px;background:var(--bg-slate);border-radius:8px;color:var(--text-muted);font-size:13px;">Loading merge status…</div>
-        </div>
-        <div style="margin-top:16px;">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
-                <strong style="font-size:13px;">Recent merge activity</strong>
-                <span id="nomination-merge-history-count" style="font-size:12px;color:var(--text-muted);"></span>
+            <div id="nomination-merge-status-summary" class="nominations-merge-summary">
+                <div style="padding:12px;background:var(--bg-slate);border-radius:8px;color:var(--text-muted);font-size:13px;">Loading merge status…</div>
             </div>
-            <div id="nomination-merge-history-list" aria-live="polite">
-                <p style="color:var(--text-muted);font-size:13px;">Loading merge history…</p>
+            <div class="nominations-merge-activity">
+                <div class="nominations-merge-activity-heading">
+                    <strong>Recent merge activity</strong>
+                    <span id="nomination-merge-history-count" style="font-size:12px;color:var(--text-muted);"></span>
+                </div>
+                <div id="nomination-merge-history-list" aria-live="polite">
+                    <p style="color:var(--text-muted);font-size:13px;">Loading merge history…</p>
+                </div>
             </div>
-        </div>
-    </section>
+        </section>
 
-    <!-- Grouped table -->
-    <div class="card">
-        <div class="table-responsive">
-            <table style="width: 100%; text-align: left; border-collapse: collapse; min-width: 800px;">
-                <thead>
-                    <tr style="font-size: 11px; color: var(--text-muted); border-bottom: 2px solid var(--bg-slate);">
-                        <th style="padding: 12px;">NOMINEE NAME</th>
-                        <th style="padding: 12px;">SUBMISSIONS</th>
-                        <th style="padding: 12px;">LAST SUBMITTED</th>
-                        <th style="padding: 12px;">MERGE STATUS</th>
-                        <th style="padding: 12px;">ACTION</th>
-                    </tr>
-                </thead>
-                <tbody id="nominees-grouped-tbody">
-                    <tr><td colspan="5" style="padding:15px; color:var(--text-muted); text-align:center;">Loading…</td></tr>
-                </tbody>
-            </table>
-        </div>
-    </div>
+        <section class="card nominations-table-card" aria-label="Grouped nominee records">
+            <div class="nominations-table-heading">
+                <div>
+                    <span class="overview-kicker">ALL SUBMISSIONS</span>
+                    <h2>Nominee Records</h2>
+                    <p>Grouped submissions with their latest submission date and merge status.</p>
+                </div>
+            </div>
+            <div class="table-responsive">
+                <table style="width:100%;text-align:left;border-collapse:collapse;min-width:800px;">
+                    <thead>
+                        <tr style="font-size:11px;color:var(--text-muted);border-bottom:2px solid var(--bg-slate);">
+                            <th style="padding:12px;">NOMINEE NAME</th>
+                            <th style="padding:12px;">SUBMISSIONS</th>
+                            <th style="padding:12px;">LAST SUBMITTED</th>
+                            <th style="padding:12px;">MERGE STATUS</th>
+                            <th style="padding:12px;">ACTION</th>
+                        </tr>
+                    </thead>
+                    <tbody id="nominees-grouped-tbody">
+                        <tr><td colspan="5" style="padding:15px;color:var(--text-muted);text-align:center;">Loading…</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    </section>
 </template>
