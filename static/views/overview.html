@@ -1,237 +1,185 @@
 <template>
+    <section class="overview-page">
 
-    <div class="view-header">
-        <div>
-            <h1>Dashboard Overview</h1>
-            <p>Welcome back. Here's the current status of the TOYP 2026 Awards.</p>
-        </div>
-
-        <button class="btn-primary" id="refresh-dashboard">
-            <i class='bx bx-refresh'></i>
-            Refresh Data
-        </button>
-    </div>
-
-
-    <!-- SUMMARY -->
-
-    <div class="stats-grid">
-
-        <div class="stat-card">
-            <div class="stat-info">
-                <span>Total Nominations</span>
-                <h2 id="stat-total-nominations">--</h2>
+        <!-- Executive welcome -->
+        <div class="overview-hero">
+            <div class="overview-hero-copy">
+                <span class="overview-eyebrow"><i class='bx bxs-crown'></i> TOYP ADMINISTRATION</span>
+                <h1>Dashboard Overview</h1>
+                <p>Welcome back. Here's the current status of the TOYP 2026 Awards.</p>
             </div>
-
-            <i class='bx bxs-user-detail'
-                style="font-size:34px;color:var(--jci-blue);"></i>
-        </div>
-
-
-        <div class="stat-card">
-            <div class="stat-info">
-                <span>Verified Nominees</span>
-                <h2 id="stat-verified">--</h2>
-            </div>
-
-            <i class='bx bxs-check-shield'
-                style="font-size:34px;color:var(--jci-teal);"></i>
-        </div>
-
-
-        <div class="stat-card">
-            <div class="stat-info">
-                <span>Pending Review</span>
-                <h2 id="stat-pending">--</h2>
-            </div>
-
-            <i class='bx bxs-time-five'
-                style="font-size:34px;color:#ef4444;"></i>
-        </div>
-
-
-        <div class="stat-card">
-            <div class="stat-info">
-                <span>Total Categories</span>
-                <h2 id="stat-categories">--</h2>
-            </div>
-
-            <i class='bx bxs-category'
-                style="font-size:34px;color:var(--jci-yellow);"></i>
-        </div>
-
-
-        <div class="stat-card">
-            <div class="stat-info">
-                <span>Total Votes</span>
-                <h2 id="stat-votes">--</h2>
-            </div>
-
-            <i class='bx bxs-bar-chart-alt-2'
-                style="font-size:34px;color:#0ea5e9;"></i>
-        </div>
-
-
-        <div class="stat-card">
-            <div class="stat-info">
-                <span>Voting Status</span>
-
-                <h2 id="stat-voting-status">
-                    Closed
-                </h2>
-            </div>
-
-            <i class='bx bxs-lock-open-alt'
-                style="font-size:34px;color:#22c55e;"></i>
-        </div>
-
-    </div>
-
-
-
-    <!-- QUICK ACTIONS -->
-
-    <div class="card" style="margin-top:30px;">
-
-        <h3 style="margin-bottom:20px;">
-            Quick Actions
-        </h3>
-
-        <div class="quick-actions-grid">
-
-            <button class="dashboard-action" data-view="nominations">
-                <i class='bx bxs-file-plus'></i>
-                <span>Review Nominations</span>
+            <button class="btn-primary overview-refresh" id="refresh-dashboard">
+                <i class='bx bx-refresh'></i>
+                Refresh Data
             </button>
-
-            <button class="dashboard-action" data-view="categories">
-                <i class='bx bxs-category'></i>
-                <span>Manage Categories</span>
-            </button>
-
-            <button class="dashboard-action" data-view="finalists">
-                <i class='bx bxs-award'></i>
-                <span>Manage Finalists</span>
-            </button>
-
-            <button class="dashboard-action" data-view="voting">
-                <i class='bx bxs-check-shield'></i>
-                <span>Voting Control</span>
-            </button>
-
-            <button class="dashboard-action" data-view="audit">
-                <i class='bx bxs-report'></i>
-                <span>Audit Results</span>
-            </button>
-
-            <button class="dashboard-action" data-view="content">
-                <i class='bx bx-news'></i>
-                <span>Edit Website Content</span>
-            </button>
-
+            <div class="overview-hero-mark" aria-hidden="true"><i class='bx bxs-award'></i></div>
         </div>
 
-    </div>
-
-
-
-    <!-- SYSTEM STATUS -->
-
-    <div class="card" style="margin-top:25px;">
-
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px;">
-
-            <h3>System Status</h3>
-
-            <span class="status-badge">Status from live checks</span>
-
-        </div>
-
-        <div class="system-status-grid">
-
-            <div>
-                <strong>Database</strong>
-                <p id="db-status">Connected</p>
+        <!-- Complete summary metrics: existing values and IDs preserved -->
+        <section class="overview-section" aria-label="Awards summary">
+            <div class="overview-section-heading">
+                <div>
+                    <span class="overview-kicker">AT A GLANCE</span>
+                    <h2>Awards snapshot</h2>
+                </div>
+                <span class="overview-live-note"><span class="overview-live-dot"></span> Live dashboard metrics</span>
             </div>
 
-            <div>
-                <strong>Voting Portal</strong>
-                <p id="portal-status">Available</p>
+            <div class="stats-grid overview-stats-grid">
+                <div class="stat-card overview-stat-card overview-stat-primary">
+                    <div class="stat-info">
+                        <span>Total Nominations</span>
+                        <h2 id="stat-total-nominations">--</h2>
+                    </div>
+                    <span class="overview-stat-icon"><i class='bx bxs-user-detail'></i></span>
+                </div>
+
+                <div class="stat-card overview-stat-card">
+                    <div class="stat-info">
+                        <span>Verified Nominees</span>
+                        <h2 id="stat-verified">--</h2>
+                    </div>
+                    <span class="overview-stat-icon"><i class='bx bxs-check-shield'></i></span>
+                </div>
+
+                <div class="stat-card overview-stat-card">
+                    <div class="stat-info">
+                        <span>Pending Review</span>
+                        <h2 id="stat-pending">--</h2>
+                    </div>
+                    <span class="overview-stat-icon"><i class='bx bxs-time-five'></i></span>
+                </div>
+
+                <div class="stat-card overview-stat-card">
+                    <div class="stat-info">
+                        <span>Total Categories</span>
+                        <h2 id="stat-categories">--</h2>
+                    </div>
+                    <span class="overview-stat-icon"><i class='bx bxs-category'></i></span>
+                </div>
+
+                <div class="stat-card overview-stat-card">
+                    <div class="stat-info">
+                        <span>Total Votes</span>
+                        <h2 id="stat-votes">--</h2>
+                    </div>
+                    <span class="overview-stat-icon"><i class='bx bxs-bar-chart-alt-2'></i></span>
+                </div>
+
+                <div class="stat-card overview-stat-card overview-voting-stat">
+                    <div class="stat-info">
+                        <span>Voting Status</span>
+                        <h2 id="stat-voting-status">Closed</h2>
+                    </div>
+                    <span class="overview-stat-icon"><i class='bx bxs-lock-open-alt'></i></span>
+                </div>
             </div>
+        </section>
 
-            <div>
-                <strong>Last Backup</strong>
-                <p id="backup-time">--</p>
+        <!-- Existing navigation shortcuts preserved -->
+        <section class="card overview-actions-card">
+            <div class="overview-section-heading">
+                <div>
+                    <span class="overview-kicker">WORKSPACE</span>
+                    <h2>Quick Actions</h2>
+                    <p>Jump straight into the tools you use most.</p>
+                </div>
             </div>
-
-            <div>
-                <strong>Last Sync</strong>
-                <p id="last-sync">--</p>
+            <div class="quick-actions-grid overview-quick-actions">
+                <button class="dashboard-action" data-view="nominations">
+                    <span class="overview-action-icon"><i class='bx bxs-file-plus'></i></span>
+                    <span>Review Nominations</span>
+                    <i class='bx bx-chevron-right overview-action-arrow'></i>
+                </button>
+                <button class="dashboard-action" data-view="categories">
+                    <span class="overview-action-icon"><i class='bx bxs-category'></i></span>
+                    <span>Manage Categories</span>
+                    <i class='bx bx-chevron-right overview-action-arrow'></i>
+                </button>
+                <button class="dashboard-action" data-view="finalists">
+                    <span class="overview-action-icon"><i class='bx bxs-award'></i></span>
+                    <span>Manage Finalists</span>
+                    <i class='bx bx-chevron-right overview-action-arrow'></i>
+                </button>
+                <button class="dashboard-action" data-view="voting">
+                    <span class="overview-action-icon"><i class='bx bxs-check-shield'></i></span>
+                    <span>Voting Control</span>
+                    <i class='bx bx-chevron-right overview-action-arrow'></i>
+                </button>
+                <button class="dashboard-action" data-view="audit">
+                    <span class="overview-action-icon"><i class='bx bxs-report'></i></span>
+                    <span>Audit Results</span>
+                    <i class='bx bx-chevron-right overview-action-arrow'></i>
+                </button>
+                <button class="dashboard-action" data-view="content">
+                    <span class="overview-action-icon"><i class='bx bx-news'></i></span>
+                    <span>Edit Website Content</span>
+                    <i class='bx bx-chevron-right overview-action-arrow'></i>
+                </button>
             </div>
+        </section>
 
-        </div>
+        <!-- Existing live system checks preserved -->
+        <section class="card overview-system-card">
+            <div class="overview-section-heading">
+                <div>
+                    <span class="overview-kicker">PLATFORM HEALTH</span>
+                    <h2>System Status</h2>
+                </div>
+                <span class="status-badge">Status from live checks</span>
+            </div>
+            <div class="system-status-grid overview-system-grid">
+                <div>
+                    <strong>Database</strong>
+                    <p id="db-status">Connected</p>
+                </div>
+                <div>
+                    <strong>Voting Portal</strong>
+                    <p id="portal-status">Available</p>
+                </div>
+                <div>
+                    <strong>Last Backup</strong>
+                    <p id="backup-time">--</p>
+                </div>
+                <div>
+                    <strong>Last Sync</strong>
+                    <p id="last-sync">--</p>
+                </div>
+            </div>
+        </section>
 
-    </div>
+        <!-- Existing recent activity columns and data target preserved -->
+        <section class="card overview-activity-card">
+            <div class="overview-section-heading overview-activity-heading">
+                <div>
+                    <span class="overview-kicker">WHAT'S HAPPENING</span>
+                    <h2>Recent Activity</h2>
+                </div>
+                <button class="view-btn" data-view="logs">
+                    View Full Logs
+                    <i class='bx bx-arrow-up-right'></i>
+                </button>
+            </div>
+            <div class="table-responsive">
+                <table style="width:100%;border-collapse:collapse;">
+                    <thead>
+                        <tr>
+                            <th style="padding:12px;">TIME</th>
+                            <th style="padding:12px;">ACTIVITY</th>
+                            <th style="padding:12px;">USER</th>
+                            <th style="padding:12px;">STATUS</th>
+                        </tr>
+                    </thead>
+                    <tbody id="overview-logs-body">
+                        <tr>
+                            <td colspan="4" style="padding:20px;text-align:center;color:var(--text-muted);">
+                                No recent activity.
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
 
-
-
-    <!-- RECENT ACTIVITY -->
-
-    <div class="card" style="margin-top:25px;">
-
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px;">
-
-            <h3>Recent Activity</h3>
-
-            <button
-                class="view-btn"
-                data-view="logs">
-
-                View Full Logs
-
-            </button>
-
-        </div>
-
-        <div class="table-responsive">
-
-            <table style="width:100%;border-collapse:collapse;">
-
-                <thead>
-
-                    <tr>
-
-                        <th style="padding:12px;">TIME</th>
-
-                        <th style="padding:12px;">ACTIVITY</th>
-
-                        <th style="padding:12px;">USER</th>
-
-                        <th style="padding:12px;">STATUS</th>
-
-                    </tr>
-
-                </thead>
-
-                <tbody id="overview-logs-body">
-
-                    <tr>
-
-                        <td colspan="4"
-                            style="padding:20px;text-align:center;color:var(--text-muted);">
-
-                            No recent activity.
-
-                        </td>
-
-                    </tr>
-
-                </tbody>
-
-            </table>
-
-        </div>
-
-    </div>
-
+    </section>
 </template>
