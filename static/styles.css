@@ -1928,3 +1928,44 @@ body.dashboard-body{overflow-x:hidden}
 @media(max-width:700px){.sidebar{left:-100%;width:275px!important;padding:22px 16px!important;z-index:1100;transition:left .25s ease}.sidebar.active{left:0}.sidebar-header{justify-content:flex-start;padding:5px 9px 22px!important}.sidebar-brand,.sidebar-edition,.sidebar-section-title,.nav-item span,.sidebar-footnote{display:flex!important}.sidebar-section-title{display:block!important}.nav-item{justify-content:flex-start!important;width:auto;min-height:45px;padding:0 12px!important;margin:0!important}.nav-item span{flex:1}.nav-chevron{display:block!important}.sidebar-footer{display:block}.sidebar-footnote{display:flex!important}.main-content{margin-left:0!important}.dashboard-shell{padding:0 15px 28px!important}.top-bar{min-height:70px;margin:0 -15px 22px!important;padding:10px 15px!important;flex-wrap:wrap!important;gap:8px}.topbar-leading{width:100%;gap:12px}.mobile-header{display:flex!important;align-items:center;gap:10px;padding:0!important;background:transparent!important;border:0!important;position:static!important}.menu-toggle{width:37px;height:37px;border:1px solid #e8ebf0;border-radius:9px;background:#fff;color:#1d2d49;font-size:20px}.mobile-logo{width:30px;height:30px;object-fit:contain}.topbar-page-context{min-width:0}.topbar-overline{font-size:7px}.breadcrumb{font-size:10px}.topbar-search{display:none!important}.top-right{width:100%;justify-content:space-between;gap:8px!important}.active-year-control{min-width:0;flex:1}.active-year-select-wrap{height:34px}.topbar-divider{display:none}.admin-profile .profile-info{display:none}.admin-profile{margin-left:auto}.icon-btn{width:34px!important;height:34px!important}.content-area>.view-header{align-items:flex-start;flex-direction:column;padding-bottom:17px;margin-bottom:17px}.content-area .header-actions{width:100%}.content-area .header-actions button{flex:1}.content-area .stats-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:9px!important}.content-area .stat-card{min-height:91px;padding:13px!important}.content-area .stat-info span{font-size:8px}.content-area .stat-info h2{font-size:22px!important}.content-area .stat-card>i,.content-area .stat-card .overview-stat-icon{width:31px;height:31px;flex-basis:31px;font-size:15px}.content-area .card,#settings-page .card{padding:15px!important}.overview-page .overview-hero{padding:21px 18px;align-items:flex-start;flex-direction:column}.overview-page .overview-hero-mark{right:5%;top:20%;font-size:78px}.overview-page .overview-stats-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important}.overview-page .overview-quick-actions{grid-template-columns:1fr 1fr}.overview-page .overview-section-heading{align-items:flex-start;flex-direction:column}.content-area:has(#publish-all-btn) .tab-group{width:100%}.content-area:has(#publish-all-btn) .tab-btn{flex:1}.content-area:has(#publish-all-btn) .cms-tab .card{padding:15px!important}}
 @media(max-width:380px){.overview-page .overview-quick-actions{grid-template-columns:1fr}.content-area .stats-grid{grid-template-columns:1fr!important}.overview-page .overview-stats-grid{grid-template-columns:1fr!important}}
 @media(prefers-reduced-motion:reduce){.sidebar,.nav-item,.content-area .stat-card,.overview-page .dashboard-action{transition:none!important}}
+
+/* MOBILE NAV VISIBILITY + LEGIBILITY PASS — 11 DEC 2026 */
+@media(max-width:700px){
+  .mobile-header{display:flex!important;visibility:visible!important;opacity:1!important;position:relative!important;z-index:1205!important;flex:0 0 auto!important;min-width:0!important;overflow:visible!important;gap:10px!important}
+  .mobile-header #menu-toggle{display:inline-flex!important;visibility:visible!important;opacity:1!important;align-items:center!important;justify-content:center!important;gap:7px!important;position:relative!important;z-index:1206!important;width:auto!important;min-width:82px!important;height:44px!important;min-height:44px!important;padding:0 11px!important;flex:0 0 auto!important;border:1px solid rgba(213,184,128,.65)!important;border-radius:10px!important;background:#17243b!important;color:#fff!important;box-shadow:0 4px 12px rgba(17,28,49,.2)!important;font:800 12px/1 'Plus Jakarta Sans',sans-serif!important;cursor:pointer!important}
+  .mobile-header #menu-toggle .menu-toggle-glyph{display:inline-block!important;color:#e3c68e!important;font:22px/1 Arial,sans-serif!important}
+  .mobile-header #menu-toggle .menu-toggle-label{display:inline!important;color:#fff!important;font-size:12px!important;font-weight:800!important;white-space:nowrap!important}
+  .mobile-header .mobile-logo{width:92px!important;max-width:92px!important;height:38px!important;max-height:38px!important;object-fit:contain!important}
+  .topbar-overline{font-size:9px!important;letter-spacing:.10em!important}
+  .breadcrumb{font-size:12px!important}.breadcrumb strong{font-size:13px!important}
+  .active-year-label{font-size:10px!important}.active-year-select-wrap{height:38px!important}
+  .active-year-select-wrap select{font-size:12px!important}
+  .content-area>.view-header h1{font-size:27px!important}
+  .content-area>.view-header p{font-size:13px!important;line-height:1.65!important}
+  .content-area .stat-info span{font-size:10px!important;line-height:1.5!important}
+  .content-area .stat-info h2{font-size:24px!important}
+  .content-area table thead th{font-size:10px!important;padding:13px 12px!important}
+  .content-area table tbody td{font-size:12px!important;padding:13px 12px!important}
+  .content-area input:not([type=checkbox]):not([type=radio]),.content-area select,.content-area textarea,#settings-page input:not([type=checkbox]){font-size:13px!important;min-height:42px!important}
+  .content-area .btn-primary,.content-area .view-btn,.content-area .btn-secondary{font-size:12px!important;min-height:42px!important}
+  .content-area .card h3,#settings-page .card h3{font-size:16px!important}
+  .content-area .status-badge{font-size:10px!important}
+  .nav-item{font-size:14px!important;min-height:48px!important}
+  .sidebar-section-title{font-size:10px!important}.sidebar-subtitle{font-size:9px!important}
+  .admin-profile .role-badge{font-size:9px!important}
+  .overview-page .overview-hero p,.overview-page .overview-section-heading p{font-size:12px!important}
+  .overview-page .overview-eyebrow,.overview-page .overview-kicker{font-size:10px!important}
+  .overview-page .dashboard-action{font-size:12px!important;min-height:62px!important}
+}
+@media(min-width:701px){
+  .content-area>.view-header p{font-size:13px!important;line-height:1.7!important}
+  .content-area table thead th{font-size:10px!important}
+  .content-area table tbody td{font-size:12px!important}
+  .content-area .stat-info span{font-size:11px!important}
+  .content-area .card h3,#settings-page .card h3{font-size:16px!important}
+  .content-area input:not([type=checkbox]):not([type=radio]),.content-area select,.content-area textarea,#settings-page input:not([type=checkbox]){font-size:12px!important}
+  .content-area .btn-primary,.content-area .view-btn,.content-area .btn-secondary{font-size:11px!important}
+  .nav-item{font-size:13px!important}
+  .sidebar-section-title{font-size:10px!important}
+  .topbar-overline,.active-year-label{font-size:9px!important}
+}
