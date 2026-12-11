@@ -2996,8 +2996,6 @@ async function showNomineeGroupDetail(groupIndex) {
         const date = record.created_at ? new Date(record.created_at).toLocaleString() : 'Date unavailable';
         const phones = normalizeNomineePhone(record);
         return '<tr>' +
-            '<td style="padding:10px;border-bottom:1px solid var(--bg-slate);"><input type="radio" name="merge-primary-choice" value="' + escapeHTML(record.id) + '" aria-label="Choose as primary"></td>' +
-            '<td style="padding:10px;border-bottom:1px solid var(--bg-slate);"><input type="checkbox" class="merge-duplicate-choice" value="' + escapeHTML(record.id) + '" aria-label="Select as duplicate"></td>' +
             '<td style="padding:10px;border-bottom:1px solid var(--bg-slate);">' + escapeHTML(record.id) + '</td>' +
             '<td style="padding:10px;border-bottom:1px solid var(--bg-slate);">' + escapeHTML(record.nominee_name || '—') + '</td>' +
             '<td style="padding:10px;border-bottom:1px solid var(--bg-slate);">' + escapeHTML(normalizeNomineeEmail(record) || '—') + '</td>' +
@@ -3006,7 +3004,7 @@ async function showNomineeGroupDetail(groupIndex) {
             '<td style="padding:10px;border-bottom:1px solid var(--bg-slate);">' + escapeHTML(date) + '</td></tr>';
     }).join('');
     document.getElementById('modal-title').textContent = 'Review nomination group (' + records.length + ')';
-    document.getElementById('modal-subtitle').textContent = 'Category: ' + (group.category || 'Unspecified');
+    document.getElementById('modal-subtitle').textContent = 'TOYP ' + (window.__ACTIVE_AWARD_CYCLE__?.year || '') + ' · ' + (group.category || 'Unspecified category');
     document.getElementById('modal-data').innerHTML =
         '<button class="view-btn back-to-groups-btn" style="margin-bottom:12px;">' +
         (window.__judgementMergeContext ? '← Back to judgement candidates' : '← Back to suggestions') + '</button>' +
@@ -3014,99 +3012,12 @@ async function showNomineeGroupDetail(groupIndex) {
         '<div style="padding:12px;background:var(--bg-slate);border-radius:8px;margin-bottom:14px;">' +
         '<strong>' + escapeHTML(group.matchConfidence || 'Suggested match') + '</strong>' +
         '<p style="font-size:12px;color:var(--text-muted);margin:8px 0 0;">' +
-        escapeHTML(group.matchReason || '') + '. This is only a suggestion. Review every nomination carefully. Similar names alone do not establish that records belong to the same person.</p>' +
-        '<p style="font-size:12px;margin:8px 0 0;">Choose one primary record and explicitly mark the duplicate record(s). No records are changed until you confirm.</p></div>' +
-        '<div class="table-responsive"><table style="width:100%;min-width:1050px;border-collapse:collapse;text-align:left;">' +
-        '<thead><tr style="font-size:11px;color:var(--text-muted);"><th style="padding:10px;">PRIMARY</th><th style="padding:10px;"><label style="display:flex;align-items:center;gap:6px;"><input type="checkbox" id="select-all-duplicates" aria-label="Select all nominations as duplicates"> ALL DUPLICATES</label></th><th style="padding:10px;">ID</th><th style="padding:10px;">NOMINEE</th>' +
-        '<th style="padding:10px;">EMAIL</th><th style="padding:10px;">PHONE</th><th style="padding:10px;">STATUS</th><th style="padding:10px;">SUBMITTED</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
-        '<div style="margin-top:14px;"><label for="nomination-merge-reason" style="display:block;font-weight:600;margin-bottom:6px;">Administrator reason (required)</label>' +
-        '<textarea id="nomination-merge-reason" rows="3" maxlength="1000" placeholder="Explain the evidence used to confirm these nominations belong to the same person." style="width:100%;padding:10px;border:1px solid var(--border-color);border-radius:6px;"></textarea>' +
-        '<button class="btn-primary execute-nomination-merge-btn" disabled style="margin-top:10px;">Confirm selected merge</button>' +
-        '<p id="merge-readiness-note" style="font-size:12px;color:var(--text-muted);margin-top:8px;">Checking database migration readiness…</p></div>';
+        escapeHTML(group.matchReason || '') + '. This is only a suggestion. Review every record carefully; similar names do not prove identity.</p>' +
+        '<p style="font-size:12px;margin:8px 0 0;">Merge and bulk nominee identity changes are disabled. Duplicate suggestions are review-only until the audited database migration is approved and activated. No records have been changed.</p></div>' +
+        '<div class="table-responsive"><table style="width:100%;min-width:900px;border-collapse:collapse;text-align:left;">' +
+        '<thead><tr style="font-size:11px;color:var(--text-muted);"><th style="padding:10px;">ID</th><th style="padding:10px;">NOMINEE</th>' +
+        '<th style="padding:10px;">EMAIL</th><th style="padding:10px;">PHONE</th><th style="padding:10px;">STATUS</th><th style="padding:10px;">SUBMITTED</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
     document.getElementById('detailsModal').style.display = 'flex';
-    const mergeButton = document.querySelector('.execute-nomination-merge-btn');
-    const selectAllDuplicates = document.getElementById('select-all-duplicates');
-    const reasonInput = document.getElementById('nomination-merge-reason');
-    let mergeBackendReady = false;
-
-    const getSelectedMergeIds = (primaryId) => {
-        const ids = Array.from(document.getElementById('modal-data').querySelectorAll('.merge-duplicate-choice:checked'))
-            .map(input => Number(input.value))
-            .filter(id => Number.isSafeInteger(id) && id > 0 && id !== primaryId);
-        return [...new Set(ids)];
-    };
-    const updateMergeButtonState = () => {
-        const primary = document.querySelector('input[name="merge-primary-choice"]:checked');
-        const primaryId = Number(primary?.value);
-        const duplicateIds = getSelectedMergeIds(primaryId);
-        const hasValidSelection = Number.isSafeInteger(primaryId) && primaryId > 0 &&
-            duplicateIds.length >= 1 && duplicateIds.length <= MAX_MERGE_DUPLICATES &&
-            (reasonInput?.value.trim().length || 0) >= 10;
-        mergeButton.disabled = !(mergeBackendReady && hasValidSelection);
-        const note = document.getElementById('merge-readiness-note');
-        if (note && duplicateIds.length > MAX_MERGE_DUPLICATES) {
-            note.textContent = 'Select no more than 50 duplicate records per merge. You can complete additional merges in separate batches.';
-        }
-    };
-
-    selectAllDuplicates?.addEventListener('change', () => {
-        const primary = document.querySelector('input[name="merge-primary-choice"]:checked');
-        let selected = 0;
-        document.getElementById('modal-data').querySelectorAll('.merge-duplicate-choice').forEach(input => {
-            const shouldSelect = selectAllDuplicates.checked &&
-                input.value !== primary?.value && selected < MAX_MERGE_DUPLICATES;
-            input.checked = shouldSelect;
-            if (shouldSelect) selected++;
-        });
-        updateMergeButtonState();
-        if (selectAllDuplicates.checked &&
-            document.getElementById('modal-data').querySelectorAll('.merge-duplicate-choice').length - (primary ? 1 : 0) > MAX_MERGE_DUPLICATES) {
-            const note = document.getElementById('merge-readiness-note');
-            if (note) note.textContent = 'Selected the first 50 duplicate records. Complete another merge batch for any remaining records.';
-        }
-    });
-
-    document.getElementById('modal-data').querySelectorAll('input[name="merge-primary-choice"]').forEach(input => {
-        input.addEventListener('change', () => {
-            document.getElementById('modal-data').querySelectorAll('.merge-duplicate-choice').forEach(duplicate => {
-                if (duplicate.value === input.value) duplicate.checked = false;
-            });
-            if (selectAllDuplicates) {
-                const allDuplicates = Array.from(document.getElementById('modal-data').querySelectorAll('.merge-duplicate-choice'));
-                selectAllDuplicates.checked = allDuplicates.length > 0 &&
-                    allDuplicates.every(duplicate => duplicate.checked || duplicate.value === input.value);
-            }
-            updateMergeButtonState();
-        });
-    });
-    document.getElementById('modal-data').querySelectorAll('.merge-duplicate-choice').forEach(input =>
-        input.addEventListener('change', () => {
-            const primary = document.querySelector('input[name="merge-primary-choice"]:checked');
-            const selected = getSelectedMergeIds(Number(primary?.value)).length;
-            if (selected > MAX_MERGE_DUPLICATES) {
-                input.checked = false;
-                const note = document.getElementById('merge-readiness-note');
-                if (note) note.textContent = 'A maximum of 50 duplicate records can be merged at once. Complete another batch for remaining records.';
-            }
-            updateMergeButtonState();
-        }));
-    reasonInput?.addEventListener('input', updateMergeButtonState);
-
-    try {
-        const readiness = await adminMergeRequest('GET');
-        if (!readiness.ready) {
-            document.getElementById('merge-readiness-note').textContent =
-                readiness.message || 'The merge backend/database migration is not ready. Merge remains disabled.';
-        } else {
-            mergeBackendReady = true;
-            document.getElementById('merge-readiness-note').textContent =
-                'Merge backend is ready. Choose one primary, select duplicates, and enter a reason of at least 10 characters.';
-        }
-    } catch (error) {
-        document.getElementById('merge-readiness-note').textContent =
-            'Merge backend unavailable: ' + error.message + ' The button will remain disabled until the secure merge service is available.';
-    }
-    updateMergeButtonState();
 }
 // Legacy merge functions are intentionally retained but are not exposed or callable from the UI.
     // Helper to generate CSV (placed outside, e.g., after loadNominations)
