@@ -2845,7 +2845,8 @@ async function getAdminAccessToken() {
 async function adminMergeRequest(method, body) {
     const { data, error } = await supabase.functions.invoke('nomination-merges', {
         method,
-        body: body || undefined
+        body: body || undefined,
+        headers: method === 'GET' ? { 'x-award-cycle-id': String(window.__ACTIVE_AWARD_CYCLE_ID__ || '') } : undefined
     });
     if (error) {
         let detail = error.message || 'The merge request could not be completed.';
