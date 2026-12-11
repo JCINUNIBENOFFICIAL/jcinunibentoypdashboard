@@ -614,6 +614,9 @@ navItems.forEach(item => {
         this.classList.add('active');
 
         const viewKey = this.getAttribute('data-view');
+        const viewLabel = this.querySelector('span')?.textContent?.trim();
+        const currentViewLabel = document.getElementById('current-view-name');
+        if (currentViewLabel && viewLabel) currentViewLabel.textContent = viewLabel;
         const viewMarkup = await getViewMarkup(viewKey);
         if (viewMarkup) {
             contentArea.innerHTML = viewMarkup;
