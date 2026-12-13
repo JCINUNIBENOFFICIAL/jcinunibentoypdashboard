@@ -53,6 +53,20 @@
             <h3>Nomination Records Marked Finalist Stage</h3>
             <span id="finalist-count-badge" class="status-badge" style="background: var(--jci-blue); color: white;">0</span>
         </div>
+        <div class="finalist-record-search" role="search">
+            <div class="finalist-record-search-input">
+                <i class='bx bx-search' aria-hidden="true"></i>
+                <input
+                    type="search"
+                    id="finalist-record-search"
+                    placeholder="Search by nominee, category, email or record ID…"
+                    aria-label="Search finalist-stage nomination records"
+                    autocomplete="off"
+                >
+                <button type="button" id="clear-finalist-record-search" class="btn-secondary">Clear</button>
+            </div>
+            <span id="finalist-search-result-count" class="finalist-search-result-count" aria-live="polite">Showing all records</span>
+        </div>
         <div class="table-responsive">
             <table style="width: 100%; border-collapse: collapse;">
                 <thead>
