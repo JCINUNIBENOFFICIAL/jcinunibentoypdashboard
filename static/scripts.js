@@ -7,10 +7,27 @@
 // 1. SYSTEM STATE & SECURITY (Requirement 2)
 // At the very beginning (after imports)
 const currentUser = {
-    name: "Admin User",
-    role: localStorage.getItem('activeUserRole') || 'super-admin',
-    isAuthenticated: true
+    name: '',
+    role: 'unauthorized',
+    isAuthenticated: false
 };
+
+// Capture-phase protection executes before legacy element-level click handlers.
+// Review-only mode remains in force until the audited database migration is
+// explicitly approved and activated on the intended Supabase project.
+document.addEventListener('click', (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    const blocked = target?.closest(
+        '#edit-finalist-profile-btn, #save-finalist-details-btn, .execute-nomination-merge-btn, ' +
+        '.manual-merge-btn, #execute-manual-merge-btn, .merge-group-btn, .remove-variant-btn'
+    );
+    if (!blocked) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.stopImmediatePropagation();
+    alert('Merge and bulk nominee identity changes are disabled. Duplicate suggestions remain review-only until the audited database migration is approved and activated.');
+}, true);
+
 
 
 // Import Supabase client (requires `static/config.js` to set window.SUPABASE_URL and window.SUPABASE_ANON_KEY)
@@ -20,35 +37,44 @@ window.__mergeLogs = [];   // store merge action logs
 // 2. VIEW TEMPLATES (Requirement 3B - 3H)
 const templateViews = {
     overview: {
-        filePath: '/views/overview.html',
+        filePath: './views/overview.html',
         htmlContent: '',
     },
     nominations: {
-        filePath: '/views/nominations.html',
+        filePath: './views/nominations.html',
         htmlContent: '',
     },
     categories: {
-        filePath: '/views/categories.html',
+        filePath: './views/categories.html',
         htmlContent: '',
     },
     finalists: {
-        filePath: '/views/finalists.html',
+        filePath: './views/finalists.html',
         htmlContent: '',
     },
     voting: {
         filePath: './views/voting.html',
         htmlContent: '',
     },
+    results: {
+        filePath: './views/results.html',
+        htmlContent: '',
+    },
+    // Both dashboard links lead to the existing audit-trail screen.
     audit: {
-        filePath: '/views/audit.html',
+        filePath: './views/audit-log.html',
         htmlContent: '',
     },
     logs: {
-        filePath: '/views/logs.html',
+        filePath: './views/audit-log.html',
         htmlContent: '',
     },
     content: {
-        filePath: '/views/content.html',
+        filePath: './views/content.html',
+        htmlContent: '',
+    },
+    settings: {
+        filePath: './views/settings.html',
         htmlContent: '',
     },
 };
@@ -107,12 +133,113 @@ const getViewMarkup = async (viewKey) => {
  * 
  * @returns {void}
  */
+async function loadSettingsPage() {
+    const root = document.getElementById('settings-page');
+    if (!root) return;
+    const status = root.querySelector('#settings-load-status');
+    const nominationToggle = root.querySelector('#settings-nominations-open');
+    const saveButton = root.querySelector('#save-platform-settings');
+    const refreshButton = root.querySelector('#refresh-platform-settings');
+    const yearInput = root.querySelector('#settings-new-award-year');
+    const createButton = root.querySelector('#create-award-cycle');
+    const cycleName = root.querySelector('#settings-active-cycle-name');
+    const cycleStatus = root.querySelector('#settings-active-cycle-status');
+    const categoryCount = root.querySelector('#settings-cycle-category-count');
+    const setStatus = (message, isError = false) => {
+        if (!status) return;
+        status.textContent = message;
+        status.style.color = isError ? '#b91c1c' : 'var(--text-muted)';
+    };
+    const setBusy = busy => [nominationToggle, saveButton, refreshButton, yearInput, createButton]
+        .forEach(el => { if (el) el.disabled = busy; });
+    const load = async () => {
+        setBusy(true);
+        setStatus('Loading active award cycle…');
+        try {
+            const { data: cycle, error } = await supabase.from('award_cycles')
+                .select('id,year,name,status,nominations_open,voting_start_at,voting_end_at,voting_control_mode')
+                .eq('status', 'active').single();
+            if (error) throw error;
+            window.__ACTIVE_AWARD_CYCLE__ = cycle;
+            window.__ACTIVE_AWARD_CYCLE_ID__ = cycle.id;
+            nominationToggle.checked = !!cycle.nominations_open;
+            cycleName.textContent = cycle.name + ' (' + cycle.year + ')';
+            cycleStatus.textContent = cycle.status;
+            const { count, error: countError } = await supabase.from('award_cycle_categories')
+                .select('id', { count: 'exact', head: true }).eq('cycle_id', cycle.id);
+            if (countError) throw countError;
+            categoryCount.textContent = String(count || 0);
+            root.querySelector('#settings-voting-start').textContent = cycle.voting_start_at || 'Not configured';
+            root.querySelector('#settings-voting-close').textContent = cycle.voting_end_at || 'Not configured';
+            root.querySelector('#settings-voting-mode').textContent = cycle.voting_control_mode === 'scheduled' ? 'Scheduled' : 'Manual';
+            setStatus('Active award cycle loaded. Nomination settings are managed here; voting is controlled from the Voting page.');
+        } catch (error) {
+            console.error('Award cycle settings could not be loaded:', error);
+            setStatus('Unable to load award cycle: ' + error.message, true);
+        } finally { setBusy(false); }
+    };
+    if (saveButton && !saveButton.dataset.bound) {
+        saveButton.dataset.bound = 'true';
+        saveButton.addEventListener('click', async () => {
+            if (!window.__ACTIVE_AWARD_CYCLE_ID__) return setStatus('No active award cycle is loaded.', true);
+            if (!window.confirm('Save nomination settings for the active award year? Voting is managed from the Voting page.')) return;
+            setBusy(true);
+            setStatus('Saving active-year settings…');
+            try {
+                const { data, error } = await supabase.from('award_cycles')
+                    .update({ nominations_open: nominationToggle.checked })
+                    .eq('id', window.__ACTIVE_AWARD_CYCLE_ID__).eq('status', 'active')
+                    .select('id').maybeSingle();
+                if (error) throw error;
+                if (!data) throw new Error('No active award cycle was updated. Refresh and try again.');
+                setStatus('Active-year nomination settings saved successfully.');
+            } catch (error) {
+                console.error('Award cycle settings save failed:', error);
+                setStatus('Settings were not saved: ' + error.message, true);
+            } finally { setBusy(false); }
+        });
+    }
+    if (createButton && !createButton.dataset.bound) {
+        createButton.dataset.bound = 'true';
+        createButton.addEventListener('click', async () => {
+            const year = Number(yearInput?.value);
+            if (!Number.isInteger(year) || year < 2000 || year > 2200) {
+                setStatus('Enter a valid award year between 2000 and 2200.', true);
+                return;
+            }
+            if (!window.confirm('Create TOYP ' + year + '? It will automatically become active, close the current cycle, and copy the current categories.')) return;
+            setBusy(true);
+            setStatus('Creating new award cycle and copying categories…');
+            try {
+                const { data, error } = await supabase.rpc('create_award_cycle', { p_year: year, p_name: 'TOYP Awards ' + year });
+                if (error) throw error;
+                if (!data) throw new Error('The database did not return the new cycle ID.');
+                yearInput.value = '';
+                await load();
+                setStatus('TOYP ' + year + ' is now active. Its categories were copied from the previous active cycle.');
+            } catch (error) {
+                console.error('Award cycle creation failed:', error);
+                setStatus('New award cycle was not created: ' + error.message, true);
+            } finally { setBusy(false); }
+        });
+    }
+    if (refreshButton && !refreshButton.dataset.bound) {
+        refreshButton.dataset.bound = 'true';
+        refreshButton.addEventListener('click', load);
+    }
+    await load();
+}
+
 function applySecurityRoles() {
     const badge = document.querySelector('.role-badge');
-    if (badge) {
-        badge.textContent = 'Super Admin';
-        badge.className = 'role-badge super-admin';
+    if (!badge) return;
+    if (!currentUser.isAuthenticated || !['admin', 'super-admin'].includes(currentUser.role)) {
+        badge.textContent = 'Unauthorized';
+        badge.className = 'role-badge unauthorized';
+        return;
     }
+    badge.textContent = currentUser.role === 'super-admin' ? 'Super Admin' : 'Admin';
+    badge.className = 'role-badge ' + (currentUser.role === 'super-admin' ? 'super-admin' : 'admin');
 }
 
 /**
@@ -120,6 +247,12 @@ function applySecurityRoles() {
  * 
  * @returns {void}
  */
+function escapeHTML(value = '') {
+    return String(value ?? '').replace(/[&<>"']/g, char => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    })[char]);
+}
+
 function openNominationModal(nomination = null) {
     const modal = document.getElementById('detailsModal');
     const modalBody = document.getElementById('modal-data');
@@ -130,8 +263,19 @@ function openNominationModal(nomination = null) {
         return;
     }
 
+    const nomineeName = escapeHTML(nomination.nominee_name || 'Unnamed nominee');
+    const nomineeEmail = escapeHTML(nomination.nominee_email || '—');
+    const category = escapeHTML(nomination.category || '—');
+    const status = escapeHTML(nomination.status || 'Pending');
+    const statusClass = /^[a-z0-9_-]+$/i.test(nomination.status || '') ? nomination.status : 'pending';
+    const nominatorEmail = escapeHTML(nomination.nominator_email || '—');
+    const faculty = escapeHTML(nomination.faculty || '');
+    const department = escapeHTML(nomination.department || '');
+    const reason = escapeHTML(nomination.reason || 'No write-up provided.');
+    const whatsapp = escapeHTML(nomination.whatsapp_contact || '');
+
     // Set modal title dynamically
-    document.getElementById('modal-title').textContent = nomination.nominee_name;
+    document.getElementById('modal-title').textContent = nomination.nominee_name || 'Unnamed nominee';
     document.getElementById('modal-subtitle').textContent = nomination.category || 'Category not specified';
 
     modalBody.innerHTML = `
@@ -139,11 +283,11 @@ function openNominationModal(nomination = null) {
             <!-- Profile header -->
             <div style="display: flex; align-items: center; gap: 16px; padding-bottom: 16px; border-bottom: 1px solid var(--border-color);">
                 <div style="width: 56px; height: 56px; border-radius: 50%; background: var(--jci-blue); color: white; display: flex; align-items: center; justify-content: center; font-size: 24px; font-weight: 700;">
-                    ${nomination.nominee_name.charAt(0).toUpperCase()}
+                    ${nomineeName.charAt(0).toUpperCase()}
                 </div>
                 <div>
-                    <h3 style="margin: 0; font-size: 18px; color: var(--jci-black);">${nomination.nominee_name}</h3>
-                    <p style="margin: 4px 0 0; font-size: 13px; color: var(--text-muted);">${nomination.nominee_email}</p>
+                    <h3 style="margin: 0; font-size: 18px; color: var(--jci-black);">${nomineeName}</h3>
+                    <p style="margin: 4px 0 0; font-size: 13px; color: var(--text-muted);">${nomineeEmail}</p>
                 </div>
             </div>
 
@@ -151,18 +295,18 @@ function openNominationModal(nomination = null) {
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px;">
                 <div>
                     <span style="font-size: 11px; text-transform: uppercase; letter-spacing: 1px; color: var(--text-muted);">Category</span>
-                    <p style="font-weight: 600; margin: 4px 0 0;">${nomination.category || '—'}</p>
+                    <p style="font-weight: 600; margin: 4px 0 0;">${category}</p>
                 </div>
                 <div>
                     <span style="font-size: 11px; text-transform: uppercase; letter-spacing: 1px; color: var(--text-muted);">Status</span>
                     <p style="font-weight: 600; margin: 4px 0 0;">
-                        <span class="status-badge ${nomination.status || 'pending'}">${nomination.status || 'Pending'}</span>
+                        <span class="status-badge ${statusClass}">${status}</span>
                     </p>
                 </div>
                 <div>
                     <span style="font-size: 11px; text-transform: uppercase; letter-spacing: 1px; color: var(--text-muted);">Nominator</span>
-                    <p style="font-weight: 600; margin: 4px 0 0;">${nomination.nominator_email || '—'}</p>
-                    <p style="font-size: 13px; color: var(--text-muted);">${nomination.faculty || ''} ${nomination.department ? '— ' + nomination.department : ''}</p>
+                    <p style="font-weight: 600; margin: 4px 0 0;">${nominatorEmail}</p>
+                    <p style="font-size: 13px; color: var(--text-muted);">${faculty}${department ? ' — ' + department : ''}</p>
                 </div>
                 <div>
                     <span style="font-size: 11px; text-transform: uppercase; letter-spacing: 1px; color: var(--text-muted);">Date Submitted</span>
@@ -174,7 +318,7 @@ function openNominationModal(nomination = null) {
             <div>
                 <h4 style="font-size: 12px; text-transform: uppercase; letter-spacing: 1px; color: var(--text-muted); margin-bottom: 8px;">Achievement Write-up</h4>
                 <div style="background: var(--bg-slate); padding: 16px; border-radius: 10px; font-size: 14px; line-height: 1.6; white-space: pre-wrap;">
-                    ${nomination.reason || 'No write-up provided.'}
+                    ${reason}
                 </div>
             </div>
 
@@ -182,7 +326,7 @@ function openNominationModal(nomination = null) {
             ${nomination.whatsapp_contact ? `
             <div>
                 <span style="font-size: 11px; text-transform: uppercase; letter-spacing: 1px; color: var(--text-muted);">WhatsApp Contact</span>
-                <p style="font-weight: 600; margin: 4px 0 0;">${nomination.whatsapp_contact}</p>
+                <p style="font-weight: 600; margin: 4px 0 0;">${whatsapp}</p>
             </div>` : ''}
 
             <div style="margin-top: 8px; padding-top: 16px; border-top: 1px solid var(--border-color); display: flex; justify-content: flex-end;">
@@ -277,12 +421,84 @@ function openDossierModal() {
 
 // 4. CORE CONTROLLER
 document.addEventListener('DOMContentLoaded', async () => {
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) {
-        window.location.href = 'index.html';
+    // Require a real Supabase session before loading admin data.
+    const { data: { session: activeSession }, error: sessionError } = await supabase.auth.getSession();
+    if (sessionError || !activeSession) {
+        window.location.replace('index.html');
+        return;
     }
+    let authorization;
+    try {
+        const { data, error } = await supabase.functions.invoke('verify-admin', {
+            headers: { Authorization: 'Bearer ' + activeSession.access_token }
+        });
+        if (error) throw new Error(data?.error || error.message || 'Administrator access denied.');
+        authorization = data;
+        if (!authorization?.success) throw new Error(authorization?.error || 'Administrator access denied.');
+    } catch (authError) {
+        console.error('Administrator authorization failed:', authError);
+        await supabase.auth.signOut();
+        window.location.replace('index.html');
+        return;
+    }
+    const user = { email: authorization.user?.email };
+    const profile = authorization.profile;
+    currentUser.name = profile.full_name || user.email || 'Administrator';
+    currentUser.role = profile.role;
+    currentUser.isAuthenticated = true;
+    const roleBadge = document.querySelector('.admin-profile .role-badge');
+    const userName = document.querySelector('.admin-profile .user-name');
+    if (roleBadge) roleBadge.textContent = profile.role === 'super-admin' ? 'Super Admin' : 'Admin';
+    if (userName) userName.textContent = currentUser.name;
+    const logoutLink = document.querySelector('.nav-item.logout');
+    if (logoutLink) logoutLink.addEventListener('click', async (event) => {
+        event.preventDefault();
+        await supabase.auth.signOut();
+        window.location.replace('index.html');
+    });
     const contentArea = document.getElementById('content-area');
     const navItems = document.querySelectorAll('.nav-item');
+    async function ensureActiveAwardCycle() {
+        const { data, error } = await supabase.from('award_cycles')
+            .select('id,year,name,status,nominations_open,voting_open,nominations_start_at,nominations_end_at,voting_start_at,voting_end_at')
+            .eq('status', 'active').single();
+        if (error) throw error;
+        window.__ACTIVE_AWARD_CYCLE__ = data;
+        window.__ACTIVE_AWARD_CYCLE_ID__ = data.id;
+        const yearSelector = document.getElementById('active-award-year-selector');
+        if (yearSelector) {
+            const { data: cycles, error: cyclesError } = await supabase.from('award_cycles')
+                .select('id,year,status').order('year', { ascending: false });
+            if (cyclesError) throw cyclesError;
+            yearSelector.innerHTML = (cycles || []).map(cycle =>
+                '<option value="' + cycle.id + '"' + (cycle.id === data.id ? ' selected' : '') + '>' +
+                'TOYP ' + cycle.year + (cycle.id === data.id ? ' (Active)' : ' (Inactive)') + '</option>'
+            ).join('');
+            yearSelector.disabled = false;
+            yearSelector.onchange = async () => {
+                const nextCycleId = yearSelector.value;
+                if (!nextCycleId || nextCycleId === window.__ACTIVE_AWARD_CYCLE_ID__) return;
+                const nextYear = yearSelector.options[yearSelector.selectedIndex]?.text || 'selected year';
+                if (!window.confirm('Make ' + nextYear.replace(/ \((Active|Inactive)\)$/, '') + ' the active award year? All other years will become inactive. Existing records will be preserved.')) {
+                    yearSelector.value = window.__ACTIVE_AWARD_CYCLE_ID__;
+                    return;
+                }
+                yearSelector.disabled = true;
+                try {
+                    const { data: switchedId, error: switchError } = await supabase.rpc('set_active_award_cycle', { p_cycle_id: nextCycleId });
+                    if (switchError) throw switchError;
+                    if (switchedId !== nextCycleId) throw new Error('The database did not confirm the selected year.');
+                    window.location.reload();
+                } catch (switchError) {
+                    console.error('Award year switch failed:', switchError);
+                    alert('Could not switch the active award year: ' + switchError.message);
+                    yearSelector.value = window.__ACTIVE_AWARD_CYCLE_ID__;
+                    yearSelector.disabled = false;
+                }
+            };
+        }
+        return data;
+    }
     const modal = document.getElementById('detailsModal');
     // voting timer logic
     let timerInterval;
@@ -314,6 +530,30 @@ document.addEventListener('DOMContentLoaded', async () => {
     // Update your Click Listener for Voting
     // Event Delegation
     document.addEventListener('click', async (e) => {
+        // Hard-stop all legacy bulk identity edits and merge actions before their handlers run.
+        if (e.target.closest('#edit-finalist-profile-btn, #save-finalist-details-btn, .manual-merge-btn, #execute-manual-merge-btn, .merge-group-btn, .remove-variant-btn')) {
+            e.preventDefault();
+            alert('Merge and bulk nominee identity edits are disabled. Original nomination records must remain unchanged.');
+            return;
+        }
+        const reviewPair = e.target.closest('.open-nominee-group-btn');
+        if (reviewPair) {
+            showNomineeGroupDetail(Number(reviewPair.dataset.group));
+            return;
+        }
+        if (e.target.closest('.back-to-groups-btn') && window.__judgementMergeContext?.returnToJudgement) {
+            window.__judgementMergeContext.returnToJudgement();
+            return;
+        }
+        if (e.target.closest('.back-to-groups-btn, .refresh-groups-btn')) {
+            showMultipleNominations();
+            return;
+        }
+        if (e.target.closest('.close-modal')) {
+            window.__judgementMergeContext = null;
+            document.getElementById('detailsModal').style.display = 'none';
+            return;
+        }
         const banner = document.getElementById('voting-banner');
         const statusLabel = document.getElementById('v-status');
 
@@ -352,6 +592,13 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
     });
 
+    try { await ensureActiveAwardCycle(); }
+    catch (cycleError) {
+        console.error('No active award cycle could be loaded:', cycleError);
+        contentArea.innerHTML = '<div class="card"><h3>Award cycle unavailable</h3><p>The dashboard cannot safely load year-specific records until an active award cycle is configured.</p></div>';
+        return;
+    }
+
     // Default View
     await loadOverview();
 
@@ -365,6 +612,9 @@ navItems.forEach(item => {
         this.classList.add('active');
 
         const viewKey = this.getAttribute('data-view');
+        const viewLabel = this.querySelector('span')?.textContent?.trim();
+        const currentViewLabel = document.getElementById('current-view-name');
+        if (currentViewLabel && viewLabel) currentViewLabel.textContent = viewLabel;
         const viewMarkup = await getViewMarkup(viewKey);
         if (viewMarkup) {
             contentArea.innerHTML = viewMarkup;
@@ -373,10 +623,24 @@ navItems.forEach(item => {
             if (viewKey === 'nominations') await loadNominations();
             if (viewKey === 'categories') await loadCategories();
             if (viewKey === 'finalists') await loadFinalists();
-            if (viewKey === 'voting') await loadVoting();   // ✅ now after viewKey is defined
+            if (viewKey === 'voting') await loadVoting();
+            if (viewKey === 'nominations') await loadNominationControl();
+            if (viewKey === 'results') await loadResults();
+            if (viewKey === 'settings') await loadSettingsPage();   // ✅ now after viewKey is defined
         }
     });
 });
+
+    // Overview shortcuts and the "View Full Logs" link use the same
+    // navigation path as the sidebar so every link loads its matching template.
+    document.addEventListener('click', (e) => {
+        const shortcut = e.target.closest('.dashboard-action, [data-view].view-btn');
+        if (!shortcut) return;
+
+        const viewKey = shortcut.getAttribute('data-view');
+        const navItem = document.querySelector(`.nav-item[data-view="${viewKey}"]`);
+        if (navItem) navItem.click();
+    });
 
     // when cards are clicked in overview, navigate to matching view
     document.addEventListener('click', (e) => {
@@ -394,84 +658,103 @@ navItems.forEach(item => {
         }
     });
 
+    // Fetch every matching row in bounded pages so Supabase's default row cap
+    // cannot silently truncate dashboard statistics.
+    async function fetchAllRows(buildQuery, pageSize = 1000) {
+        const rows = [];
+        for (let from = 0; ; from += pageSize) {
+            const { data, error } = await buildQuery().range(from, from + pageSize - 1);
+            if (error) throw error;
+            const page = data || [];
+            rows.push(...page);
+            if (page.length < pageSize) break;
+        }
+        return rows;
+    }
+
+    // Combine legacy authenticated ballots with anonymous browser ballots for admin reporting.
+    // The public RPC exposes aggregate nominee counts only; no browser voter/session identifiers.
+    async function fetchCombinedAdminVotingSummary() {
+        try {
+            const [adminResult, publicResult] = await Promise.all([
+                supabase.rpc('get_admin_voting_summary'),
+                supabase.rpc('get_public_browser_voting_standings')
+            ]);
+            if (adminResult.error || !adminResult.data) throw adminResult.error || new Error('Administrator voting summary is unavailable.');
+            if (publicResult.error || !publicResult.data) throw publicResult.error || new Error('Public aggregate voting standings are unavailable.');
+
+            const summary = adminResult.data;
+            const adminCounts = Array.isArray(summary.nominee_counts) ? summary.nominee_counts : [];
+            const combinedNominees = Array.isArray(publicResult.data.nominees) ? publicResult.data.nominees : [];
+            const adminById = new Map(adminCounts.map(row => [String(row.nomination_id), Number(row.vote_count || 0)]));
+            const combinedById = new Map(combinedNominees.map(row => [String(row.nomination_id), Number(row.vote_count || 0)]));
+            const adminEligibleTotal = [...adminById.entries()].reduce((total, [id, count]) => total + (combinedById.has(id) ? count : 0), 0);
+            const combinedEligibleTotal = [...combinedById.values()].reduce((total, count) => total + count, 0);
+            const browserVoteTotal = Math.max(0, combinedEligibleTotal - adminEligibleTotal);
+            const nomineeCounts = new Map(adminCounts.map(row => [String(row.nomination_id), { ...row }]));
+            combinedNominees.forEach(row => nomineeCounts.set(String(row.nomination_id), {
+                nomination_id: row.nomination_id,
+                nominee_name: row.nominee_name,
+                category: row.category,
+                vote_count: Number(row.vote_count || 0)
+            }));
+
+            return { data: {
+                ...summary,
+                total_votes: Number(summary.total_votes || 0) + browserVoteTotal,
+                nominee_counts: [...nomineeCounts.values()],
+                browser_votes_included: true,
+                unique_voters_authenticated_only: true
+            }, error: null };
+        } catch (error) {
+            return { data: null, error };
+        }
+    }
+
     // helper to load overview data
     async function loadOverview() {
-        const template = await getViewMarkup('overview');
-        contentArea.innerHTML = template;
-
-        // Attach event listeners only after DOM is updated
-        const viewLogsBtn = document.querySelector('.view-btn');
-        if (viewLogsBtn && viewLogsBtn.textContent.includes('View All Logs')) {
-            viewLogsBtn.addEventListener('click', async () => {
-                const viewMarkup = await getViewMarkup('logs');
-                contentArea.innerHTML = viewMarkup;
-                applySecurityRoles();
-                await loadLogs();
-            });
-        }
-
+        contentArea.innerHTML = await getViewMarkup('overview');
         applySecurityRoles();
-
-        // Refresh button (if exists)
-        const refreshBtn = document.getElementById('refresh-dashboard');
-        if (refreshBtn) {
-            refreshBtn.addEventListener('click', loadOverview);
-        }
-
-        // --- Fetch Supabase data ---
+        const setText = (id, value) => { const el = document.getElementById(id); if (el) el.textContent = value; };
+        document.getElementById('refresh-dashboard')?.addEventListener('click', loadOverview);
         try {
-            const [
-                { count: nominations },
-                { count: votes },
-                { count: categories }
-            ] = await Promise.all([
-                supabase.from('nominations').select('id', { count: 'exact', head: true }),
-                supabase.from('votes').select('id', { count: 'exact', head: true }),
-                supabase.from('categories').select('id', { count: 'exact', head: true }),
+            const [n,c,verified,pending,cycleResult] = await Promise.all([
+                supabase.from('nominations').select('id', {count:'exact',head:true}).eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__),
+                supabase.from('award_cycle_categories').select('id', {count:'exact',head:true}).eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__),
+                supabase.from('nominations').select('id', {count:'exact',head:true}).eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__).eq('status','verified'),
+                supabase.from('nominations').select('id', {count:'exact',head:true}).eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__).eq('status','pending'),
+                supabase.from('award_cycles').select('voting_open,voting_start_at,voting_end_at,voting_control_mode').eq('id',window.__ACTIVE_AWARD_CYCLE_ID__).single()
             ]);
-
-            let verified = 0;
-            try {
-                const { count: verifiedCount } = await supabase
-                    .from('nominations')
-                    .select('id', { count: 'exact', head: true })
-                    .eq('status', 'verified');
-                verified = verifiedCount || 0;
-            } catch (_) { /* ignore */ }
-
-            const pending = (nominations || 0) - verified;
-
-            // Update stats (only if elements exist)
-            const setText = (id, val) => {
-                const el = document.getElementById(id);
-                if (el) el.textContent = val;
-            };
-
-            setText('stat-total-nominations', nominations || '--');
-            setText('stat-verified', verified || '--');
-            setText('stat-pending', pending >= 0 ? pending : '--');
-            setText('stat-categories', categories || '--');
-            setText('stat-votes', votes || '--');
-            setText('stat-voting-status', 'Closed'); // or fetch real status
-
-        } catch (err) {
-            console.error('Failed to fetch overview counts', err);
-            document.querySelectorAll('.stats-grid h2').forEach(h2 => h2.textContent = '--');
+            const failed=[n,c,verified,pending,cycleResult].find(result=>result.error); if(failed)throw failed.error;
+            setText('stat-total-nominations',n.count??0); setText('stat-categories',c.count??0);
+            setText('stat-verified',verified.count??0); setText('stat-pending',pending.count??0);
+            const cycleSettings = cycleResult.data;
+            const enabled = !!cycleSettings.voting_open;
+            const mode = cycleSettings.voting_control_mode === 'scheduled' ? 'scheduled' : 'manual';
+            const starts = Date.parse(cycleSettings.voting_start_at || '');
+            const closes = Date.parse(cycleSettings.voting_end_at || '');
+            const validSchedule = Number.isFinite(starts) && Number.isFinite(closes) && starts < closes;
+            const open = mode === 'scheduled'
+                ? enabled && validSchedule && Date.now() >= starts && Date.now() < closes
+                : enabled;
+            setText('stat-voting-status',open?'Open':'Closed'); setText('portal-status',open?'Open':'Closed');
+            setText('db-status','Connected');
+        } catch(error) {
+            console.error('Overview core data check failed',error);
+            ['stat-total-nominations','stat-categories','stat-verified','stat-pending','stat-voting-status'].forEach(id=>setText(id,'Unavailable'));
+            setText('db-status','Connection error'); setText('portal-status','Unavailable');
         }
-
-        // System status placeholders
-        const setText = (id, val) => {
-            const el = document.getElementById(id);
-            if (el) el.textContent = val;
-        };
-        setText('db-status', 'Connected');
-        setText('portal-status', 'Available');
-        setText('backup-time', new Date().toLocaleString());
-        setText('last-sync', new Date().toLocaleString());
-
-        // Recent activity
+        try {
+            const summary = await fetchCombinedAdminVotingSummary();
+            setText('stat-votes', Number(summary.data?.total_votes || 0).toLocaleString());
+        } catch(error) {
+            console.warn('Combined vote count is unavailable under current administrator permissions',error);
+            setText('stat-votes','Restricted');
+        }
+        setText('backup-time','Not available'); setText('last-sync','Not available');
         loadRecentActivityForOverview();
     }
+
     async function loadRecentActivityForOverview() {
         const tbody = document.getElementById('overview-logs-body');
         if (!tbody) return;
@@ -479,14 +762,14 @@ navItems.forEach(item => {
         try {
             const limit = 5;
             const [{ data: noms }, { data: vts }, { data: cats }] = await Promise.all([
-                supabase.from('nominations').select('id, nominee_name, nominator_email, created_at, category').order('created_at', { ascending: false }).limit(limit),
-                supabase.from('votes').select('id, nomination_id, voter_email, created_at').order('created_at', { ascending: false }).limit(limit),
-                supabase.from('categories').select('id, name, created_at').order('created_at', { ascending: false }).limit(limit),
+                supabase.from('nominations').select('id, nominee_name, nominator_email, created_at, category').eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__).order('created_at', { ascending: false }).limit(limit),
+                supabase.from('votes').select('id, nomination_id, voter_id, created_at').eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__).order('created_at', { ascending: false }).limit(limit),
+                supabase.from('award_cycle_categories').select('id, name, created_at').eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__).order('created_at', { ascending: false }).limit(limit),
             ]);
 
             const events = [];
             (noms || []).forEach(n => events.push({ time: n.created_at, activity: `New Nomination: ${n.nominee_name}`, user: 'Public Portal', status: 'Received' }));
-            (vts || []).forEach(v => events.push({ time: v.created_at, activity: `Vote cast for nomination ${v.nomination_id}`, user: v.voter_email || 'anonymous', status: 'Voted' }));
+            (vts || []).forEach(v => events.push({ time: v.created_at, activity: `Vote cast for nomination ${v.nomination_id}`, user: 'Voter', status: 'Voted' }));
             (cats || []).forEach(c => events.push({ time: c.created_at, activity: `Category Added: ${c.name}`, user: 'Admin', status: 'Created' }));
 
             events.sort((a, b) => new Date(b.time) - new Date(a.time));
@@ -518,14 +801,14 @@ navItems.forEach(item => {
         try {
             const limit = 50;
             const [{ data: noms }, { data: vts }, { data: cats }] = await Promise.all([
-                supabase.from('nominations').select('id, nominee_name, nominator_email, created_at, category').order('created_at', { ascending: false }).limit(limit),
-                supabase.from('votes').select('id, nomination_id, voter_email, created_at').order('created_at', { ascending: false }).limit(limit),
-                supabase.from('categories').select('id, name, created_at').order('created_at', { ascending: false }).limit(limit),
+                supabase.from('nominations').select('id, nominee_name, nominator_email, created_at, category').eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__).order('created_at', { ascending: false }).limit(limit),
+                supabase.from('votes').select('id, nomination_id, created_at').eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__).order('created_at', { ascending: false }).limit(limit),
+                supabase.from('award_cycle_categories').select('id, name, created_at').eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__).order('created_at', { ascending: false }).limit(limit),
             ]);
 
             const events = [];
             (noms || []).forEach(n => events.push({ time: n.created_at, activity: `New Nomination: ${n.nominee_name}`, user: 'Public Portal', status: 'Received' }));
-            (vts || []).forEach(v => events.push({ time: v.created_at, activity: `Vote cast for nomination ${v.nomination_id}`, user: v.voter_email || 'anonymous', status: 'Voted' }));
+            (vts || []).forEach(v => events.push({ time: v.created_at, activity: `Vote cast for nomination ${v.nomination_id}`, user: 'Voter', status: 'Voted' }));
             (cats || []).forEach(c => events.push({ time: c.created_at, activity: `Category Added: ${c.name}`, user: 'Admin', status: 'Created' }));
 
             events.sort((a, b) => new Date(b.time) - new Date(a.time));
@@ -564,11 +847,11 @@ navItems.forEach(item => {
         if (emptyState) emptyState.classList.add('hidden');
 
         // Build query – try ordering by display_order, fallback to created_at
-        let query = supabase.from('categories').select('*');
+        let query = supabase.from('award_cycle_categories').select('*').eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__);
         try {
             const { data: test, error: testErr } = await supabase
-                .from('categories')
-                .select('display_order')
+                .from('award_cycle_categories')
+                .select('display_order').eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__)
                 .limit(1);
             if (!testErr) {
                 query = query.order('display_order', { ascending: true });
@@ -587,25 +870,50 @@ navItems.forEach(item => {
             return;
         }
 
-        // Fetch nomination counts per category (for the "Entries" column)
-        let categoryCounts = {};
+        // Count every nomination, paging beyond the REST API's default row limit.
+        const normalizeCategory = value => String(value || '').trim().toLocaleLowerCase();
+        const officialCategories = new Map((cats || []).map(cat => [normalizeCategory(cat.name), cat.name]));
+        const categoryCounts = {};
+        const unmatchedCategoryCounts = {};
+        let categoryCountsAvailable = true;
         try {
-            const { data: allNominations, error: nomErr } = await supabase
-                .from('nominations')
-                .select('category');
-            if (!nomErr && allNominations) {
-                allNominations.forEach(function (nom) {
-                    const cat = nom.category || 'Uncategorized';
-                    categoryCounts[cat] = (categoryCounts[cat] || 0) + 1;
-                });
+            const allNominations = await fetchAllRows(() =>
+                supabase.from('nominations').select('category').eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__)
+            );
+            allNominations.forEach(nom => {
+                const rawCategory = String(nom.category || '').trim();
+                if (!rawCategory) {
+                    unmatchedCategoryCounts['Uncategorized'] = (unmatchedCategoryCounts['Uncategorized'] || 0) + 1;
+                    return;
+                }
+                const officialName = officialCategories.get(normalizeCategory(rawCategory));
+                if (!officialName) {
+                    unmatchedCategoryCounts[rawCategory] = (unmatchedCategoryCounts[rawCategory] || 0) + 1;
+                    return;
+                }
+                categoryCounts[officialName] = (categoryCounts[officialName] || 0) + 1;
+            });
+            const note = document.getElementById('category-data-quality-note');
+            if (note) {
+                const unmatchedTotal = Object.values(unmatchedCategoryCounts).reduce((sum, count) => sum + count, 0);
+                note.textContent = unmatchedTotal
+                    ? `${unmatchedTotal} nomination(s) use category labels outside the official list: ${Object.entries(unmatchedCategoryCounts).map(([name, count]) => `${name} (${count})`).join(', ')}. These records have not been changed.`
+                    : 'All nomination category labels match the official categories.';
+                note.style.color = unmatchedTotal ? '#b45309' : 'var(--text-muted)';
             }
         } catch (e) {
-            console.warn('Could not fetch nomination counts', e);
+            categoryCountsAvailable = false;
+            console.error('Could not fetch complete nomination counts', e);
+            const note = document.getElementById('category-data-quality-note');
+            if (note) {
+                note.textContent = 'Nomination category counts are unavailable. Refresh or check database access.';
+                note.style.color = '#b91c1c';
+            }
         }
 
-        // Attach the count to each category object
+        // Attach exact, complete counts to each official category.
         cats.forEach(function (cat) {
-            cat._entries = categoryCounts[cat.name] || 0;
+            cat._entries = categoryCountsAvailable ? (categoryCounts[cat.name] || 0) : null;
         });
 
         // Store globally
@@ -640,7 +948,9 @@ navItems.forEach(item => {
         document.getElementById('total-categories').textContent = total;
         document.getElementById('visible-categories').textContent = visibleCount;
         document.getElementById('hidden-categories').textContent = hiddenCount;
-        document.getElementById('total-category-entries').textContent = cats.reduce((sum, cat) => sum + (cat._entries || 0), 0);
+        document.getElementById('total-category-entries').textContent = categoryCountsAvailable
+            ? cats.reduce((sum, cat) => sum + (cat._entries || 0), 0)
+            : 'Unavailable';
 
         // Render table
         tbody.innerHTML = '';
@@ -694,9 +1004,9 @@ navItems.forEach(item => {
                 var id = e.target.getAttribute('data-id');
                 var visible = e.target.checked;
                 var { error } = await supabase
-                    .from('categories')
+                    .from('award_cycle_categories')
                     .update({ visible: visible })
-                    .eq('id', id);
+                    .eq('id', id).eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__);
                 if (error) {
                     console.error('Failed to update visibility', error);
                     e.target.checked = !visible;
@@ -713,9 +1023,9 @@ navItems.forEach(item => {
                 var id = e.target.getAttribute('data-id');
                 var newOrder = parseInt(e.target.value, 10) || 0;
                 var { error } = await supabase
-                    .from('categories')
+                    .from('award_cycle_categories')
                     .update({ display_order: newOrder })
-                    .eq('id', id);
+                    .eq('id', id).eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__);
                 if (error) console.error('Failed to update display order', error);
             };
         }
@@ -752,16 +1062,29 @@ navItems.forEach(item => {
 
     async function loadFinalists() {
         // Fetch categories and finalists
-        const [{ data: categories, error: catErr }, { data: finalists, error: finErr }] = await Promise.all([
-            supabase.from('categories').select('*').order('display_order', { ascending: true }),
-            supabase.from('nominations').select('*').eq('stage', 'finalist')
+        const [{ data: categories, error: catErr }, finalistResult, approvedResult] = await Promise.all([
+            supabase.from('award_cycle_categories').select('*').eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__).order('display_order', { ascending: true }),
+            fetchAllRows(() => supabase.from('nominations').select('*').eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__).eq('stage', 'finalist').is('merged_into_id', null).order('id', { ascending: true }))
+                .then(data => ({ data, error: null }))
+                .catch(error => ({ data: null, error })),
+            supabase.from('finalists').select('id', { count: 'exact', head: true }).eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__)
         ]);
 
         if (catErr) console.error('Failed to load categories', catErr);
-        if (finErr) console.error('Failed to load finalists', finErr);
+        if (finalistResult.error) console.error('Failed to load all finalist-stage nominations', finalistResult.error);
 
         const cats = categories || [];
-        const finalistList = finalists || [];
+        const finalistList = finalistResult.data || [];
+        const finalistNote = document.getElementById('finalist-data-quality-note');
+        if (finalistNote) {
+            if (finalistResult.error || approvedResult.error) {
+                finalistNote.textContent = 'Finalist counts are incomplete because one of the database queries failed. Please refresh or check database access.';
+                finalistNote.style.color = '#b91c1c';
+            } else {
+                finalistNote.textContent = `Nomination records marked as finalist stage: ${finalistList.length.toLocaleString()}. Approved records in the finalists table: ${(approvedResult.count || 0).toLocaleString()}. These are different measures; a finalist-stage nomination is not automatically an approved finalist.`;
+                finalistNote.style.color = '#b45309';
+            }
+        }
 
         // Render category cards
         const container = document.getElementById('category-cards-container');
@@ -774,7 +1097,8 @@ navItems.forEach(item => {
                     const { count } = await supabase
                         .from('nominations')
                         .select('*', { count: 'exact', head: true })
-                        .eq('category', cat.name);
+                        .eq('category', cat.name)
+                        .eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__);
                     nomineeCount = count || 0;
                 } catch (e) { /* ignore */ }
 
@@ -802,8 +1126,21 @@ navItems.forEach(item => {
             }
         }
 
-        // Render finalist table
-        renderFinalistTable(finalistList);
+        // Render finalist-stage nominations; this is not proof of approved finalist records.
+        if (finalistResult.error) {
+            const finalistBody = document.getElementById('finalist-table-body');
+            if (finalistBody) finalistBody.innerHTML = '<tr><td colspan="6" style="padding:15px;text-align:center;color:#b91c1c;">Could not load the complete finalist-stage list.</td></tr>';
+        } else {
+            const finalistSearch = document.getElementById('finalist-record-search');
+            const clearFinalistSearch = document.getElementById('clear-finalist-record-search');
+            if (finalistSearch) finalistSearch.oninput = () => renderFinalistTable(finalistList);
+            if (clearFinalistSearch) clearFinalistSearch.onclick = () => {
+                if (finalistSearch) finalistSearch.value = '';
+                renderFinalistTable(finalistList);
+                finalistSearch?.focus();
+            };
+            renderFinalistTable(finalistList);
+        }
 
         // inside loadFinalists, after renderFinalistTable(finalistList);
         const finalizeBtn = document.getElementById('finalize-notify-btn');
@@ -813,114 +1150,530 @@ navItems.forEach(item => {
             finalizeBtn.title = allReady ? 'Lock finalists and send notifications' : 'Not all categories have finalists yet.';
         }
 
+        // Bind actions whenever the finalist view is rendered (the view is dynamically injected).
+        const sendButton = document.getElementById('send-invitations-btn');
+        if (sendButton) {
+            sendButton.onclick = sendInvitationsToFinalists;
+            sendButton.disabled = finalistList.length === 0;
+            sendButton.title = finalistList.length ? 'Send invitations to eligible finalists in the active year.' : 'There are no active-year finalists to invite.';
+        }
+        if (finalizeBtn) {
+            finalizeBtn.onclick = finalizeAndNotify;
+        }
+
         // Refresh button
-        document.getElementById('refresh-finalists')?.addEventListener('click', loadFinalists);
+        const refreshButton = document.getElementById('refresh-finalists');
+        if (refreshButton) refreshButton.onclick = loadFinalists;
     }
 
-async function loadVoting() {
-    try {
-        // 1. Fetch settings
-        const { data: settings, error: setErr } = await supabase
-            .from('settings')
-            .select('key, value');
+async function loadResults() {
+    const body = document.getElementById('results-table-body');
+    if (!body) return;
+    const put = (id, value) => {
+        const element = document.getElementById(id);
+        if (element) element.textContent = value;
+    };
+    body.innerHTML = '<tr><td colspan="7" style="padding:24px;text-align:center;">Loading verified voting results…</td></tr>';
 
-        if (setErr) {
-            console.error('Settings fetch error:', setErr);
-            document.getElementById('voting-banner-text').textContent = '⚠️ Error loading settings. Check RLS policies.';
+    try {
+        const [nominees, categories, summaryResult] = await Promise.all([
+            fetchAllRows(() => supabase.from('nominations')
+                .select('id, nominee_name, category, status, ready_for_voting')
+                .eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__)
+                .eq('ready_for_voting', true)),
+            fetchAllRows(() => supabase.from('award_cycle_categories').select('name').eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__)),
+            fetchCombinedAdminVotingSummary()
+        ]);
+        if (summaryResult.error || !summaryResult.data) {
+            throw new Error('Global vote totals are unavailable. The administrator-only voting summary must be deployed before rankings can be calculated.');
+        }
+
+        const summary = summaryResult.data;
+        const countRows = Array.isArray(summary.nominee_counts) ? summary.nominee_counts : [];
+        const counts = new Map();
+        countRows.forEach(row => {
+            counts.set(String(row.nomination_id), Number(row.vote_count || 0));
+        });
+        const rows = (nominees || []).map(record => {
+            const name = record.nominee_name || 'Unnamed nominee';
+            const category = record.category || 'Uncategorised';
+            return {
+                id: record.id,
+                name,
+                category,
+                status: record.status || 'Ready for voting',
+                votes: counts.get(String(record.id)) || 0
+            };
+        });
+
+        const totalVotes = Number(summary.total_votes || 0);
+        put('total-categories', new Set([...(categories || []).map(item => item.name), ...rows.map(item => item.category)]).size);
+        put('total-finalists', rows.length);
+        put('results-total-votes', totalVotes.toLocaleString());
+
+        const categorySelect = document.getElementById('results-category-filter');
+        const uniqueCategories = [...new Set(rows.map(row => row.category))].sort((a,b) => a.localeCompare(b));
+        if (categorySelect) {
+            const previous = categorySelect.value;
+            categorySelect.innerHTML = '<option value="">All Categories</option>' +
+                uniqueCategories.map(category => '<option value="' + escapeHTML(category) + '">' + escapeHTML(category) + '</option>').join('');
+            categorySelect.value = uniqueCategories.includes(previous) ? previous : '';
+        }
+
+        const render = () => {
+            const query = (document.getElementById('results-search')?.value || '').trim().toLowerCase();
+            const category = categorySelect?.value || '';
+            const position = document.getElementById('results-status-filter')?.value || '';
+            const filtered = rows.filter(row =>
+                row.name.toLowerCase().includes(query) &&
+                (!category || row.category === category) &&
+                (!position || position === 'Finalist' || row.status.toLowerCase() === position.toLowerCase())
+            );
+
+            const categoryTotals = new Map();
+            rows.forEach(row => categoryTotals.set(row.category, (categoryTotals.get(row.category) || 0) + row.votes));
+            const ranked = [...filtered].sort((a,b) =>
+                a.category.localeCompare(b.category) || b.votes-a.votes || a.name.localeCompare(b.name)
+            );
+            const leaders = new Map();
+            ranked.forEach(row => {
+                if (row.votes <= 0) return;
+                const current = leaders.get(row.category);
+                if (!current || row.votes > current[0].votes) leaders.set(row.category, [row]);
+                else if (row.votes === current[0].votes) current.push(row);
+            });
+
+            body.innerHTML = '';
+            if (!ranked.length) {
+                body.innerHTML = '<tr><td colspan="7" style="padding:24px;text-align:center;">No nominees are currently marked ready for voting.</td></tr>';
+            } else {
+                ranked.forEach(row => {
+                    const sameCategory = rows.filter(other => other.category === row.category);
+                    const rank = sameCategory.filter(other => other.votes > row.votes).length + 1;
+                    const denominator = categoryTotals.get(row.category) || 0;
+                    const percentage = denominator ? (row.votes / denominator * 100).toFixed(1) : '0.0';
+                    const tr = document.createElement('tr');
+                    tr.innerHTML =
+                        '<td>' + rank + '</td>' +
+                        '<td>' + escapeHTML(row.name) + '</td>' +
+                        '<td>' + escapeHTML(row.category) + '</td>' +
+                        '<td>' + row.votes.toLocaleString() + '</td>' +
+                        '<td>' + percentage + '%</td>' +
+                        '<td>' + escapeHTML(row.status) + '</td><td>—</td>';
+                    body.appendChild(tr);
+                });
+            }
+            put('results-count', ranked.length + ' Results');
+            const winnerGrid = document.getElementById('winner-grid');
+            if (winnerGrid) {
+                winnerGrid.innerHTML = leaders.size
+                    ? [...leaders.entries()].map(([category, tiedLeaders]) =>
+                        '<div class="card"><h4>' + escapeHTML(category) + '</h4>' +
+                        (tiedLeaders.length > 1 ? '<strong>Joint vote leaders</strong>' : '<strong>Leading vote-getter</strong>') +
+                        tiedLeaders.map(row => '<p>' + escapeHTML(row.name) + ' — ' + row.votes.toLocaleString() + ' votes</p>').join('') +
+                        '<small style="color:var(--text-muted);">Uncertified voting position; not an award decision.</small></div>'
+                    ).join('')
+                    : 'No category has recorded votes yet. No winners are declared by this dashboard.';
+            }
+        };
+
+        ['results-search','results-category-filter','results-status-filter'].forEach(id => {
+            const element = document.getElementById(id);
+            if (!element || element.dataset.resultsBound === 'true') return;
+            element.addEventListener(id === 'results-search' ? 'input' : 'change', render);
+            element.dataset.resultsBound = 'true';
+        });
+        const refresh = document.getElementById('refresh-results');
+        if (refresh) refresh.onclick = loadResults;
+        const exportButton = document.getElementById('export-results');
+        if (exportButton) {
+            exportButton.disabled = false;
+            exportButton.title = 'Download the currently filtered results with aggregate vote counts only.';
+            exportButton.onclick = () => {
+                const query = (document.getElementById('results-search')?.value || '').trim().toLowerCase();
+                const selectedCategory = categorySelect?.value || '';
+                const selectedPosition = document.getElementById('results-status-filter')?.value || '';
+                const exportRows = rows.filter(row =>
+                    row.name.toLowerCase().includes(query) &&
+                    (!selectedCategory || row.category === selectedCategory) &&
+                    (!selectedPosition || selectedPosition === 'Finalist' || row.status.toLowerCase() === selectedPosition.toLowerCase())
+                );
+                const totals = new Map();
+                rows.forEach(row => totals.set(row.category, (totals.get(row.category) || 0) + row.votes));
+                const csvData = [
+                    ['Nominee','Category','Votes','Category Vote Share','Status'],
+                    ...exportRows.map(row => [
+                        row.name,
+                        row.category,
+                        row.votes,
+                        (totals.get(row.category) ? (row.votes / totals.get(row.category) * 100).toFixed(1) : '0.0') + '%',
+                        row.status
+                    ])
+                ];
+                const csv = '\uFEFF' + csvData.map(line => line.map(value => '"' + String(value ?? '').replace(/"/g,'""') + '"').join(',')).join('\r\n');
+                const url = URL.createObjectURL(new Blob([csv], {type:'text/csv;charset=utf-8;'}));
+                const link = document.createElement('a');
+                link.href = url;
+                link.download = 'toyp-voting-results-' + new Date().toISOString().slice(0,10) + '.csv';
+                link.click();
+                URL.revokeObjectURL(url);
+            };
+        }
+        const publishButton = document.getElementById('publish-results');
+        if (publishButton) {
+            publishButton.disabled = true;
+            publishButton.title = 'Publishing remains disabled pending formal result verification and approval.';
+            publishButton.textContent = 'Publishing Disabled';
+        }
+        render();
+    } catch (error) {
+        console.warn('Results cannot yet be calculated:', error);
+        body.innerHTML = '<tr><td colspan="7" style="padding:24px;text-align:center;">' +
+            escapeHTML(error.message || 'Global voting data is unavailable. Secure administrator reporting is required.') +
+            '</td></tr>';
+        put('total-categories', '—');
+        put('total-finalists', '—');
+        put('results-total-votes', 'Restricted');
+        put('results-count', 'Results unavailable');
+        const winnerGrid = document.getElementById('winner-grid');
+        if (winnerGrid) winnerGrid.textContent = 'Winner information is unavailable until secure administrator voting reports are enabled.';
+        const exportButton = document.getElementById('export-results');
+        if (exportButton) exportButton.disabled = true;
+        const publishButton = document.getElementById('publish-results');
+        if (publishButton) publishButton.disabled = true;
+    }
+}
+
+async function loadNominationControl() {
+    const status = document.getElementById('nomination-window-status');
+    const openButton = document.getElementById('open-nominations-btn');
+    const closeButton = document.getElementById('close-nominations-btn');
+    if (!status || !openButton || !closeButton) return;
+
+    const render = (isOpen) => {
+        status.textContent = isOpen
+            ? 'Nominations are OPEN. The public form is accepting submissions.'
+            : 'Nominations are CLOSED. New public submissions are blocked.';
+        status.style.color = isOpen ? '#15803d' : '#b91c1c';
+        openButton.disabled = isOpen;
+        closeButton.disabled = !isOpen;
+    };
+
+    status.textContent = 'Checking nomination status…';
+    openButton.disabled = true;
+    closeButton.disabled = true;
+
+    const { data, error } = await supabase
+        .from('settings')
+        .select('value')
+        .eq('key', 'nominations_open')
+        .maybeSingle();
+
+    if (error || !data) {
+        console.error('Could not load nomination window setting:', error);
+        status.textContent = 'Unable to verify nomination status. Controls are disabled.';
+        return;
+    }
+
+    let isOpen = data.value === 'true';
+    render(isOpen);
+
+    const setWindow = async (nextOpen) => {
+        const action = nextOpen ? 'OPEN' : 'CLOSE';
+        const confirmed = window.confirm(
+            nextOpen
+                ? 'Open nominations now? The public will be able to submit new nominations.'
+                : 'Close nominations now? New public submissions will be blocked immediately.'
+        );
+        if (!confirmed) return;
+
+        openButton.disabled = true;
+        closeButton.disabled = true;
+        status.textContent = action === 'OPEN' ? 'Opening nominations…' : 'Closing nominations…';
+
+        const { data: updated, error: updateError } = await supabase
+            .from('settings')
+            .update({ value: String(nextOpen) })
+            .eq('key', 'nominations_open')
+            .select('value')
+            .maybeSingle();
+
+        if (updateError || !updated) {
+            console.error('Nomination window update failed:', updateError);
+            status.textContent = 'Could not change the nomination window. Check administrator access.';
+            openButton.disabled = false;
+            closeButton.disabled = false;
+            window.alert('The nomination setting was not changed. Confirm that you are signed in as an authorised administrator.');
             return;
         }
 
-        // ... rest of your existing code for settings, banner, etc.
+        isOpen = updated.value === 'true';
+        render(isOpen);
+        window.alert(isOpen ? 'Nominations are now open.' : 'Nominations are now closed.');
+    };
 
-        // 2. Fetch stats with error handling
-        let totalVotes = 0, todayVotes = 0, uniqueVoters = 0;
-        try {
-            const { count, error } = await supabase.from('votes').select('*', { count: 'exact', head: true });
-            if (error) throw error;
-            totalVotes = count || 0;
-        } catch (e) { console.error('Total votes error:', e); }
+    openButton.onclick = () => setWindow(true);
+    closeButton.onclick = () => setWindow(false);
+}
 
-        try {
-            const { count, error } = await supabase.from('votes')
-                .select('*', { count: 'exact', head: true })
-                .gte('created_at', new Date().toISOString().slice(0,10));
-            if (error) throw error;
-            todayVotes = count || 0;
-        } catch (e) { console.error('Today votes error:', e); }
+async function loadVoting() {
+    const get = id => document.getElementById(id);
+    const statusBadge = get('v-status');
+    const banner = get('voting-banner');
+    const bannerText = get('voting-banner-text');
+    const openButton = get('open-voting-btn');
+    const closeButton = get('close-voting-btn');
+    const scheduleButton = get('save-voting-schedule');
+    const startTimeInput = get('start-time-input');
+    const closeTimeInput = get('close-time-input');
+    const totalVotesEl = get('total-votes');
+    const todayVotesEl = get('votes-today');
+    const uniqueVotersEl = get('unique-voters');
+    const nomineeBody = get('nominee-votes-tbody');
+    const recentBody = get('recent-votes-tbody');
 
-        try {
-            const { data, error } = await supabase.rpc('count_unique_voters');
-            if (error) throw error;
-            uniqueVoters = data || 0;
-        } catch (e) { console.error('Unique voters error:', e); }
+    const setStatsRestricted = () => {
+        if (totalVotesEl) totalVotesEl.textContent = 'Restricted';
+        if (todayVotesEl) todayVotesEl.textContent = 'Restricted';
+        if (uniqueVotersEl) uniqueVotersEl.textContent = 'Restricted';
+        if (nomineeBody) nomineeBody.innerHTML = '<tr><td colspan="3" style="padding:15px;text-align:center;">Unable to load aggregate nominee vote counts. Use Refresh Statistics to try again.</td></tr>';
+        if (recentBody) recentBody.innerHTML = '<tr><td colspan="3" style="padding:15px;text-align:center;">Unable to load privacy-safe recent activity. Use Refresh Statistics to try again.</td></tr>';
+    };
 
-        document.getElementById('total-votes').textContent = totalVotes;
-        document.getElementById('votes-today').textContent = todayVotes;
-        document.getElementById('unique-voters').textContent = uniqueVoters;
+    const toLocalInputValue = value => {
+        if (!value || !Number.isFinite(Date.parse(value))) return '';
+        const date = new Date(value);
+        return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    };
+    const fromLocalInputValue = value => {
+        if (!value) return null;
+        const date = new Date(value);
+        return Number.isFinite(date.getTime()) ? date.toISOString() : null;
+    };
+    const formatLocal = value => value && Number.isFinite(Date.parse(value))
+        ? new Date(value).toLocaleString(undefined, {
+            year: 'numeric', month: 'short', day: 'numeric',
+            hour: 'numeric', minute: '2-digit', timeZoneName: 'short'
+        })
+        : 'Not set';
 
-        // 3. Per‑nominee counts with fallback
-        const nomineeTbody = document.getElementById('nominee-votes-tbody');
-        try {
-            const { data: nomineeCounts, error } = await supabase.rpc('get_nominee_vote_counts');
-            if (error) throw error;
-            nomineeTbody.innerHTML = '';
-            if (nomineeCounts && nomineeCounts.length) {
-                nomineeCounts.forEach(row => {
-                    const tr = document.createElement('tr');
-                    tr.innerHTML = `
-                        <td style="padding:10px;">${row.nominee_name}</td>
-                        <td style="padding:10px;">${row.category}</td>
-                        <td style="padding:10px;text-align:center;font-weight:600;">${row.vote_count}</td>
-                    `;
-                    nomineeTbody.appendChild(tr);
-                });
+    const renderStatus = (isEnabled, startAt, closeAt, controlMode) => {
+        const hasSchedule = startAt && closeAt && Number.isFinite(Date.parse(startAt)) &&
+            Number.isFinite(Date.parse(closeAt)) && Date.parse(startAt) < Date.parse(closeAt);
+        const now = Date.now();
+        const beforeStart = hasSchedule && now < Date.parse(startAt);
+        const afterClose = hasSchedule && now >= Date.parse(closeAt);
+        const effectiveOpen = controlMode === 'scheduled'
+            ? Boolean(isEnabled && hasSchedule && !beforeStart && !afterClose)
+            : Boolean(isEnabled);
+        if (statusBadge) statusBadge.textContent = effectiveOpen ? 'Voting Open' : 'Voting Closed';
+        if (banner) {
+            banner.style.borderLeftColor = effectiveOpen ? '#16a34a' : '#ef4444';
+            banner.setAttribute('aria-label', controlMode === 'scheduled' ? 'Scheduled voting control' : 'Manual voting control');
+        }
+        if (bannerText) {
+            if (controlMode === 'scheduled') {
+                if (!hasSchedule) bannerText.textContent = 'Scheduled mode has no valid schedule. Use Open Voting to open manually, or save a schedule.';
+                else if (!isEnabled) bannerText.textContent = 'Scheduled voting is disabled. Use Open Voting for an immediate manual opening.';
+                else if (beforeStart) bannerText.textContent = 'Scheduled voting is enabled and will open automatically at ' + formatLocal(startAt) + '.';
+                else if (afterClose) bannerText.textContent = 'The scheduled voting window has ended. Voting is closed.';
+                else bannerText.textContent = 'Scheduled voting is open. It will close automatically at ' + formatLocal(closeAt) + '.';
             } else {
-                nomineeTbody.innerHTML = '<tr><td colspan="3" style="padding:15px;text-align:center;color:var(--text-muted);">No votes yet.</td></tr>';
+                bannerText.textContent = effectiveOpen
+                    ? 'Voting is open manually. It will remain open until an administrator closes it or saves a schedule.'
+                    : 'Voting is closed manually. Open Voting works even when no schedule is configured.';
             }
-        } catch (e) {
-            console.error('Nominee counts error:', e);
-            nomineeTbody.innerHTML = '<tr><td colspan="3" style="padding:15px;text-align:center;color:red;">Could not load counts. Check RPC permissions.</td></tr>';
+        }
+        if (openButton) openButton.disabled = effectiveOpen;
+        if (closeButton) closeButton.disabled = !effectiveOpen;
+        const timer = get('voting-timer');
+        if (timer) {
+            timer.textContent = formatLocal(closeAt);
+            timer.title = controlMode === 'scheduled' ? 'Scheduled closing time.' : 'Informational schedule closing time; manual mode is controlled by the Open and Close buttons.';
+        }
+        const startDisplay = get('voting-start-display');
+        const closeDisplay = get('voting-close-display');
+        if (startDisplay) startDisplay.textContent = formatLocal(startAt);
+        if (closeDisplay) closeDisplay.textContent = formatLocal(closeAt);
+    };
+
+    if (bannerText) bannerText.textContent = 'Checking voting settings…';
+    [openButton, closeButton, scheduleButton].forEach(button => { if (button) button.disabled = true; });
+
+    try {
+        const { data: cycleSettings, error } = await supabase.from('award_cycles')
+            .select('id,year,name,voting_open,voting_start_at,voting_end_at,voting_control_mode')
+            .eq('id', window.__ACTIVE_AWARD_CYCLE_ID__).eq('status', 'active').single();
+        if (error) throw error;
+        if (!cycleSettings) throw new Error('The active award cycle settings are unavailable.');
+
+        const cycleLabel = get('active-voting-cycle');
+        if (cycleLabel) cycleLabel.textContent = (cycleSettings.name || 'TOYP Awards') + ' · ' + cycleSettings.year + ' (Active Award Cycle)';
+        let isOpen = !!cycleSettings.voting_open;
+        let startAt = cycleSettings.voting_start_at || '';
+        let closeAt = cycleSettings.voting_end_at || '';
+        let controlMode = cycleSettings.voting_control_mode === 'scheduled' ? 'scheduled' : 'manual';
+        if (startTimeInput) startTimeInput.value = toLocalInputValue(startAt);
+        if (closeTimeInput) closeTimeInput.value = toLocalInputValue(closeAt);
+        renderStatus(isOpen, startAt, closeAt, controlMode);
+
+        const updateSetting = async (key, value) => {
+            const column = ({
+                voting_open: 'voting_open',
+                voting_start_time: 'voting_start_at',
+                voting_close_time: 'voting_end_at',
+                voting_control_mode: 'voting_control_mode'
+            })[key];
+            if (!column) throw new Error('Unsupported award-cycle voting setting.');
+            const { data, error: updateError } = await supabase.from('award_cycles')
+                .update({ [column]: key === 'voting_open' ? value === 'true' : value })
+                .eq('id', window.__ACTIVE_AWARD_CYCLE_ID__).eq('status', 'active')
+                .select(column).maybeSingle();
+            if (updateError) throw updateError;
+            if (!data) throw new Error('No active award-cycle setting was updated.');
+            return data[column];
+        };
+
+        const setVoting = async nextOpen => {
+            if (!window.confirm(nextOpen
+                ? 'Open public voting immediately? This manual opening works even when no schedule is configured.'
+                : 'Close public voting now? New ballots will be blocked immediately.')) return;
+            [openButton, closeButton].forEach(button => { if (button) button.disabled = true; });
+            if (bannerText) bannerText.textContent = nextOpen ? 'Enabling voting…' : 'Closing voting…';
+            try {
+                if (nextOpen) {
+                    await updateSetting('voting_control_mode', 'manual');
+                    await updateSetting('voting_open', 'true');
+                } else {
+                    // Close first while any scheduled mode is still active, avoiding an open gap.
+                    await updateSetting('voting_open', 'false');
+                    await updateSetting('voting_control_mode', 'manual');
+                }
+                controlMode = 'manual';
+                isOpen = nextOpen;
+                renderStatus(isOpen, startAt, closeAt, controlMode);
+            } catch (updateError) {
+                console.error('Voting control update failed:', updateError);
+                if (bannerText) bannerText.textContent = 'Voting status was not changed. Check administrator permissions.';
+                window.alert('Could not update voting. No setting was changed.');
+                renderStatus(isOpen, startAt, closeAt, controlMode);
+            }
+        };
+
+        if (openButton) openButton.onclick = () => setVoting(true);
+        if (closeButton) closeButton.onclick = () => setVoting(false);
+        // Keep the dashboard status in sync as scheduled start/end times pass.
+        if (window.__votingStatusRefreshInterval) clearInterval(window.__votingStatusRefreshInterval);
+        window.__votingStatusRefreshInterval = setInterval(() => renderStatus(isOpen, startAt, closeAt, controlMode), 1000);
+
+        if (scheduleButton) {
+            scheduleButton.disabled = false;
+            scheduleButton.onclick = async () => {
+                const nextStart = fromLocalInputValue(startTimeInput?.value);
+                const nextClose = fromLocalInputValue(closeTimeInput?.value);
+                if (!nextStart || !nextClose) {
+                    window.alert('Enter both the opening and closing date/time.');
+                    return;
+                }
+                if (Date.parse(nextStart) >= Date.parse(nextClose)) {
+                    window.alert('The closing date/time must be later than the opening date/time.');
+                    return;
+                }
+                if (Date.parse(nextClose) <= Date.now()) {
+                    window.alert('The closing date/time must be in the future.');
+                    return;
+                }
+                scheduleButton.disabled = true;
+                try {
+                    await updateSetting('voting_open', 'false');
+                    isOpen = false;
+                    startAt = await updateSetting('voting_start_time', nextStart);
+                    closeAt = await updateSetting('voting_close_time', nextClose);
+                    await updateSetting('voting_control_mode', 'scheduled');
+                    await updateSetting('voting_open', 'true');
+                    isOpen = true;
+                    controlMode = 'scheduled';
+                    renderStatus(isOpen, startAt, closeAt, controlMode);
+                    window.alert('Voting schedule saved. Voting will open and close automatically at the scheduled times.');
+                } catch (updateError) {
+                    console.error('Voting schedule update failed:', updateError);
+                    window.alert('The schedule could not be fully saved. The manual voting switch has been left OFF; review the saved values and try again.');
+                    try {
+                        await updateSetting('voting_open', 'false');
+                        isOpen = false;
+                    } catch (closeError) {
+                        console.error('Could not confirm voting is closed after schedule update failure:', closeError);
+                    }
+                    renderStatus(isOpen, startAt, closeAt, controlMode);
+                } finally {
+                    scheduleButton.disabled = false;
+                }
+            };
         }
 
-        // 4. Recent votes with fallback
-        const recentTbody = document.getElementById('recent-votes-tbody');
-        try {
-            const { data: recentVotes, error } = await supabase
-                .from('vote_details')
-                .select('voter_email, category, nominee_name:nomination_id(nominee_name), created_at')
-                .order('created_at', { ascending: false })
-                .limit(50);
-
-            if (error) throw error;
-            recentTbody.innerHTML = '';
-            if (recentVotes && recentVotes.length) {
-                recentVotes.forEach(v => {
-                    const tr = document.createElement('tr');
-                    tr.innerHTML = `
-                        <td style="padding:10px;">${new Date(v.created_at).toLocaleString()}</td>
-                        <td style="padding:10px;">${v.voter_email}</td>
-                        <td style="padding:10px;">${v.category}</td>
-                        <td style="padding:10px;">${v.nominee_name}</td>
-                    `;
-                    recentTbody.appendChild(tr);
-                });
-            } else {
-                recentTbody.innerHTML = '<tr><td colspan="4" style="padding:15px;text-align:center;color:var(--text-muted);">No recent votes.</td></tr>';
+        // Use only the administrator-gated aggregate RPC. Never read vote_details or
+        // treat the current voter's RLS-filtered rows as global totals.
+        const { data: summary, error: summaryError } = await fetchCombinedAdminVotingSummary();
+        if (summaryError || !summary) {
+            console.warn('Admin voting summary is not available:', summaryError);
+            setStatsRestricted();
+        } else {
+            if (totalVotesEl) totalVotesEl.textContent = Number(summary.total_votes || 0).toLocaleString();
+            if (todayVotesEl) todayVotesEl.textContent = Number(summary.votes_today || 0).toLocaleString();
+            if (uniqueVotersEl) {
+                uniqueVotersEl.textContent = Number(summary.unique_voters || 0).toLocaleString();
+                uniqueVotersEl.title = 'Authenticated voter accounts only. Anonymous browser sessions are not verified unique people.';
             }
-        } catch (e) {
-            console.error('Recent votes error:', e);
-            recentTbody.innerHTML = '<tr><td colspan="4" style="padding:15px;text-align:center;color:red;">Error loading activity.</td></tr>';
+
+            if (nomineeBody) {
+                const counts = Array.isArray(summary.nominee_counts) ? summary.nominee_counts : [];
+                nomineeBody.innerHTML = counts.length ? counts.map(row =>
+                    '<tr><td style="padding:10px;">' + escapeHTML(row.nominee_name || 'Unnamed nominee') +
+                    '</td><td style="padding:10px;">' + escapeHTML(row.category || 'Uncategorised') +
+                    '</td><td style="padding:10px;text-align:center;font-weight:600;">' +
+                    Number(row.vote_count || 0).toLocaleString() + '</td></tr>'
+                ).join('') : '<tr><td colspan="3" style="padding:15px;text-align:center;">No votes have been recorded.</td></tr>';
+            }
+            if (recentBody) {
+                const activity = Array.isArray(summary.recent_activity) ? summary.recent_activity : [];
+                recentBody.innerHTML = activity.length ? activity.map(row =>
+                    '<tr><td style="padding:10px;">' + escapeHTML(row.created_at ? new Date(row.created_at).toLocaleString() : '—') +
+                    '</td><td style="padding:10px;">' + escapeHTML(row.category || '—') +
+                    '</td><td style="padding:10px;">' + escapeHTML(row.nominee_name || '—') + '</td></tr>'
+                ).join('') : '<tr><td colspan="3" style="padding:15px;text-align:center;">No recent votes.</td></tr>';
+            }
         }
 
-        // 5. Re‑attach button handlers (they already exist, but ensure they are not overwritten multiple times)
-        // Remove any duplicate listeners by using `onclick` assignment directly (already done)
-        // The rest of your handlers remain unchanged.
-
+        const exportVotes = get('export-votes-btn');
+        if (exportVotes) {
+            exportVotes.disabled = !!summaryError || !summary;
+            exportVotes.title = 'Download aggregate nominee/category vote counts. No voter identity data is included.';
+            exportVotes.onclick = () => {
+                if (!summary || summaryError) return;
+                const rows = Array.isArray(summary.nominee_counts) ? summary.nominee_counts : [];
+                const csvRows = [
+                    ['Nominee','Category','Vote Count'],
+                    ...rows.map(row => [row.nominee_name || '', row.category || '', Number(row.vote_count || 0)])
+                ];
+                const csv = '\uFEFF' + csvRows.map(row => row.map(value => '"' + String(value ?? '').replace(/"/g,'""') + '"').join(',')).join('\r\n');
+                const url = URL.createObjectURL(new Blob([csv], {type:'text/csv;charset=utf-8;'}));
+                const link = document.createElement('a');
+                link.href = url;
+                link.download = 'toyp-vote-summary-' + new Date().toISOString().slice(0,10) + '.csv';
+                link.click();
+                URL.revokeObjectURL(url);
+            };
+        }
+        const refresh = get('refresh-stats-btn');
+        if (refresh) refresh.onclick = loadVoting;
     } catch (error) {
-        console.error('loadVoting fatal error:', error);
-        // Display a generic error banner
-        const bannerText = document.getElementById('voting-banner-text');
-        if (bannerText) bannerText.textContent = '❌ Failed to load voting data. Check console for details.';
+        console.error('Voting dashboard load failed:', error);
+        if (bannerText) bannerText.textContent = 'Unable to verify voting settings. Voting controls are disabled.';
+        if (statusBadge) statusBadge.textContent = 'Status Unavailable';
+        [openButton, closeButton, scheduleButton, get('toggle-voting'), get('export-votes-btn')].forEach(button => {
+            if (button) button.disabled = true;
+        });
+        setStatsRestricted();
     }
 }
 
@@ -948,9 +1701,10 @@ $$ LANGUAGE plpgsql;
 
     async function openWorkflowModal(categoryName) {
         // 1. Fetch all nominations for this category
-        const { data: nominations, error } = await supabase
+        let { data: nominations, error } = await supabase
             .from('nominations')
             .select('*')
+            .eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__)
             .eq('category', categoryName);
 
         if (error || !nominations) {
@@ -961,6 +1715,8 @@ $$ LANGUAGE plpgsql;
         // 2. Group by normalized name, count nominations
         const groups = {};
         nominations.forEach(nom => {
+            // Merged duplicate records are linked to their primary and must not be counted as separate candidates.
+            if (nom.merged_into_id) return;
             const key = nom.nominee_name.trim().toLowerCase().replace(/\s+/g, ' ');
             if (!groups[key]) {
                 groups[key] = {
@@ -1034,7 +1790,7 @@ $$ LANGUAGE plpgsql;
                 <td style="padding: 8px;">${flagged ? '<i class="bx bxs-flag" style="color: #ef4444;"></i>' : '—'}</td>
                 <td style="padding: 8px; display: flex; gap: 4px;">
                     <button class="view-btn flag-candidate-btn" data-name="${candidate.displayName}" data-ids="${candidate.ids.join(',')}">Flag</button>
-                    <button class="view-btn merge-candidate-btn" data-name="${candidate.displayName}">Merge</button>
+                    <button class="view-btn merge-candidate-btn" data-index="${index}">Merge</button>
                     <button class="view-btn remove-candidate-btn" data-name="${candidate.displayName}" data-ids="${candidate.ids.join(',')}" style="color: #ef4444;">Remove</button>
                 </td>
             </tr>`;
@@ -1068,9 +1824,9 @@ $$ LANGUAGE plpgsql;
                 // Update stage to 'finalist' for selected, and keep others as 'nominated'
                 try {
                     // First set all nominations in this category to 'nominated' (reset)
-                    await supabase.from('nominations').update({ stage: 'nominated' }).eq('category', categoryName);
+                    await supabase.from('nominations').update({ stage: 'nominated' }).eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__).eq('category', categoryName);
                     // Then set selected to 'finalist'
-                    await supabase.from('nominations').update({ stage: 'finalist' }).in('id', selectedIds);
+                    await supabase.from('nominations').update({ stage: 'finalist' }).eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__).in('id', selectedIds);
                     alert('Finalists advanced successfully!');
                     modal.style.display = 'none';
                     loadFinalists();
@@ -1087,21 +1843,84 @@ $$ LANGUAGE plpgsql;
                     const ids = btn.getAttribute('data-ids').split(',').map(Number);
                     const name = btn.getAttribute('data-name');
                     const flaggedStatus = !btn.classList.contains('flagged'); // toggle
-                    await supabase.from('nominations').update({ flagged: flaggedStatus }).in('id', ids);
+                    await supabase.from('nominations').update({ flagged: flaggedStatus }).eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__).in('id', ids);
                     // Reload step2 to reflect changes
                     showStep2(data);
                 };
             });
 
-            // Merge button opens global merge modal (reuse existing)
+            // Open the existing audited merge review, scoped to this candidate and category.
             document.querySelectorAll('.merge-candidate-btn').forEach(btn => {
                 btn.onclick = (e) => {
                     e.stopPropagation();
-                    // Show merge suggestions; this will affect global data
-                    showMergeSuggestions();
-                    // After merge, we could refresh but easier to close and reopen workflow
-                    // For simplicity, just call showMergeSuggestions and close current modal
-                    document.getElementById('detailsModal').style.display = 'none';
+                    const candidate = data.groupedCandidates[Number(btn.dataset.index)];
+                    if (!candidate) return;
+
+                    const candidateIds = new Set(candidate.ids.map(String));
+                    const activeCategoryRows = nominations.filter(record => !record.merged_into_id);
+                    const matchingGroup = buildPotentialDuplicatePairs(activeCategoryRows).find(group =>
+                        group.category === categoryName &&
+                        group.records.some(record => candidateIds.has(String(record.id)))
+                    );
+
+                    if (!matchingGroup) {
+                        alert('No other unmerged nomination records were found for this nominee in this category.');
+                        return;
+                    }
+
+                    window.__nomineeTrackingGroups = [matchingGroup];
+                    window.__judgementMergeContext = {
+                        category: categoryName,
+                        returnToJudgement: () => {
+                            window.__judgementMergeContext = null;
+                            showStep2(data);
+                        },
+                        refreshAfterMerge: async () => {
+                            const { data: refreshedNominations, error: refreshError } = await supabase
+                                .from('nominations')
+                                .select('*')
+                                .eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__)
+                                .eq('category', categoryName);
+                            if (refreshError) throw refreshError;
+
+                            // Replace the workflow's source snapshot as well as its rendered groups.
+                            // Subsequent merge actions in this still-open modal must use fresh rows.
+                            nominations = refreshedNominations || [];
+                            window.__ALL_NOMINATIONS__ = (window.__ALL_NOMINATIONS__ || [])
+                                .filter(record => record.category !== categoryName)
+                                .concat(nominations);
+                            window.__NOMINATIONS_MAP__ = {
+                                ...(window.__NOMINATIONS_MAP__ || {}),
+                                ...Object.fromEntries(nominations.map(record => [String(record.id), record]))
+                            };
+
+                            const refreshedGroups = {};
+                            (refreshedNominations || []).forEach(record => {
+                                if (record.merged_into_id) return;
+                                const key = normalizeNomineeName(record.nominee_name);
+                                if (!key) return;
+                                if (!refreshedGroups[key]) {
+                                    refreshedGroups[key] = {
+                                        displayName: String(record.nominee_name || '').trim(),
+                                        count: 0,
+                                        ids: [],
+                                        records: []
+                                    };
+                                }
+                                refreshedGroups[key].count++;
+                                refreshedGroups[key].ids.push(record.id);
+                                refreshedGroups[key].records.push(record);
+                            });
+
+                            data.groupedCandidates = Object.values(refreshedGroups)
+                                .sort((a, b) => b.count - a.count);
+                            data.selectedCount = Math.min(data.selectedCount, data.groupedCandidates.length);
+                            window.__judgementMergeContext = null;
+                            showStep2(data);
+                        }
+                    };
+
+                    showNomineeGroupDetail(0);
                 };
             });
 
@@ -1112,9 +1931,9 @@ $$ LANGUAGE plpgsql;
                     const ids = btn.getAttribute('data-ids').split(',').map(Number);
                     const name = btn.getAttribute('data-name');
                     if (!confirm(`Disqualify "${name}"? This will set stage to 'disqualified'.`)) return;
-                    await supabase.from('nominations').update({ stage: 'disqualified' }).in('id', ids);
+                    await supabase.from('nominations').update({ stage: 'disqualified' }).eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__).in('id', ids);
                     // Refresh step2
-                    const updatedNominations = await supabase.from('nominations').select('*').eq('category', categoryName);
+                    const updatedNominations = await supabase.from('nominations').select('*').eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__).eq('category', categoryName);
                     // Rebuild groups (quickly)
                     const newGroups = {};
                     (updatedNominations.data || []).forEach(nom => {
@@ -1139,46 +1958,140 @@ $$ LANGUAGE plpgsql;
         tbody.innerHTML = '';
 
         if (finalists.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="5" style="padding:15px; text-align:center; color:var(--text-muted);">No finalists yet.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="6" style="padding:15px; text-align:center; color:var(--text-muted);">No finalists yet.</td></tr>';
             return;
         }
 
-        // Group by name for clean display
-        const grouped = {};
+        // Group duplicate nomination rows by nominee and category so eligibility
+        // is managed independently for each category entry.
+        const grouped = new Map();
         finalists.forEach(n => {
-            const key = n.nominee_name.trim();
-            if (!grouped[key]) grouped[key] = { name: key, categories: new Set(), votes: 0, flagged: false, ids: [] };
-            grouped[key].categories.add(n.category);
-            grouped[key].votes += n.votes || 0;
-            if (n.flagged) grouped[key].flagged = true;
-            grouped[key].ids.push(n.id);
+            const name = String(n.nominee_name || 'Unnamed nominee').trim();
+            const category = String(n.category || 'Uncategorised').trim();
+            const key = `${name.toLowerCase()}::${category.toLowerCase()}`;
+            if (!grouped.has(key)) {
+                grouped.set(key, {
+                    name,
+                    category,
+                    votes: 0,
+                    flagged: false,
+                    ids: [],
+                    allEligible: true,
+                    anyEligible: false,
+                    isFinalized: false,
+                    searchText: []
+                });
+            }
+            const group = grouped.get(key);
+            group.votes += Number(n.votes || 0);
+            group.flagged = group.flagged || Boolean(n.flagged);
+            group.ids.push(Number(n.id));
+            group.searchText.push(
+                String(n.id || ''),
+                String(n.nominee_email || ''),
+                String(n.primary_email || ''),
+                String(n.whatsapp_contact || ''),
+                String(n.faculty || ''),
+                String(n.department || '')
+            );
+            group.allEligible = group.allEligible && n.ready_for_voting === true;
+            group.anyEligible = group.anyEligible || n.ready_for_voting === true;
+            group.isFinalized = group.isFinalized || Boolean(n.finalized_at);
         });
 
-        Object.values(grouped).forEach(g => {
-            const isFinalized = finalists.some(n => n.nominee_name.trim() === g.name && n.finalized_at);
-            let actionsHtml = '';
-            if (isFinalized) {
-                actionsHtml = `<button class="view-btn view-nominee-finalist" data-ids="${g.ids.join(',')}" data-name="${g.name}">View</button>
-                       <span style="font-size:12px; color:var(--text-muted); margin-left:8px;">Locked</span>`;
-            } else {
-                actionsHtml = `<button class="view-btn view-nominee-finalist" data-ids="${g.ids.join(',')}" data-name="${g.name}">View</button>
-                       <button class="view-btn remove-finalist-btn" data-ids="${g.ids.join(',')}" style="color: #ef4444;">Remove</button>`;
-            }
+        const searchInput = document.getElementById('finalist-record-search');
+        const searchQuery = String(searchInput?.value || '').trim().toLowerCase();
+        const allGroups = [...grouped.values()];
+        const visibleGroups = allGroups.filter(group => {
+            if (!searchQuery) return true;
+            const searchable = [group.name, group.category, ...group.searchText].join(' ').toLowerCase();
+            return searchable.includes(searchQuery);
+        });
+
+        const searchCount = document.getElementById('finalist-search-result-count');
+        if (searchCount) {
+            searchCount.textContent = searchQuery
+                ? `Showing ${visibleGroups.length} of ${allGroups.length} nominee/category records`
+                : `Showing all ${allGroups.length} nominee/category records`;
+        }
+
+        if (visibleGroups.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="6" style="padding:24px;text-align:center;color:var(--text-muted);">${searchQuery ? 'No finalist-stage records match your search.' : 'No finalists yet.'}</td></tr>`;
+        }
+
+        for (const group of visibleGroups) {
+            const ids = group.ids.filter(Number.isInteger);
+            const idsAttribute = ids.join(',');
+            const eligibilityLabel = group.allEligible
+                ? '<span class="status-badge verified">Eligible</span>'
+                : group.anyEligible
+                    ? '<span class="status-badge">Partially eligible</span>'
+                    : '<span class="status-badge">Not eligible</span>';
+            const nextValue = !group.allEligible;
+            const actionLabel = nextValue ? 'Make eligible' : 'Remove eligibility';
+            const disabled = ids.length === 0 ? 'disabled' : '';
+            const eligibilityAction = `<div>${eligibilityLabel}</div>
+                <button type="button" class="view-btn toggle-voting-eligibility"
+                    data-ids="${idsAttribute}" data-ready="${nextValue}" ${disabled}
+                    style="margin-top:7px;">${actionLabel}</button>`;
+
+            const actionsHtml = group.isFinalized
+                ? '<span style="font-size:12px;color:var(--text-muted);">Locked</span>'
+                : `<button class="view-btn view-nominee-finalist" data-ids="${idsAttribute}" data-name="${escapeHTML(group.name)}">View</button>
+                   <button class="view-btn remove-finalist-btn" data-ids="${idsAttribute}" style="color:#ef4444;">Remove</button>`;
 
             const tr = document.createElement('tr');
             tr.innerHTML = `
-        <td style="padding: 12px; font-weight: 600;">${g.name}</td>
-        <td style="padding: 12px;">${[...g.categories].join(', ')}</td>
-        <td style="padding: 12px;">${g.votes}</td>
-        <td style="padding: 12px;">${g.flagged ? '<i class="bx bxs-flag" style="color: #ef4444;"></i>' : '—'}</td>
-        <td style="padding: 12px;">${actionsHtml}</td>
-    `;
+                <td style="padding:12px;font-weight:600;">${escapeHTML(group.name)}</td>
+                <td style="padding:12px;">${escapeHTML(group.category)}</td>
+                <td style="padding:12px;">${group.votes}</td>
+                <td style="padding:12px;">${group.flagged ? '<i class="bx bxs-flag" style="color:#ef4444;"></i>' : '—'}</td>
+                <td style="padding:12px;">${eligibilityAction}</td>
+                <td style="padding:12px;">${actionsHtml}</td>
+            `;
             tbody.appendChild(tr);
-        });
+        }
 
-const uniqueNames = new Set();
-finalists.forEach(n => uniqueNames.add(n.nominee_name.trim()));
-document.getElementById('finalist-count-badge').textContent = uniqueNames.size;
+        const uniqueNames = new Set(finalists.map(n => String(n.nominee_name || '').trim()));
+        const countBadge = document.getElementById('finalist-count-badge');
+        if (countBadge) countBadge.textContent = searchQuery
+            ? `${new Set(visibleGroups.map(group => group.name)).size} / ${uniqueNames.size}`
+            : uniqueNames.size;
+
+        // Assign once per render; the handler updates only ready_for_voting via
+        // a narrowly scoped, administrator-checked database function.
+        tbody.onclick = async (event) => {
+            const button = event.target.closest('.toggle-voting-eligibility');
+            if (!button || button.disabled) return;
+
+            const ids = button.dataset.ids.split(',').map(Number).filter(Number.isInteger);
+            const ready = button.dataset.ready === 'true';
+            if (!ids.length) return;
+
+            const nomineeRow = button.closest('tr');
+            button.disabled = true;
+            button.textContent = 'Saving…';
+
+            const { data, error } = await supabase.rpc('set_nomination_voting_eligibility', {
+                p_nomination_ids: ids,
+                p_ready_for_voting: ready
+            });
+
+            if (error) {
+                console.error('Could not update voting eligibility:', error);
+                alert(error.message || 'Could not update voting eligibility. Please check administrator access and the database function deployment.');
+                button.disabled = false;
+                button.textContent = ready ? 'Make eligible' : 'Remove eligibility';
+                return;
+            }
+
+            if (Number(data) !== ids.length) {
+                alert('The database did not update every nomination in this nominee/category group. Refresh the list and check the records.');
+            } else {
+                alert(`${ready ? 'Nominee marked eligible' : 'Voting eligibility removed'} for ${ids.length} nomination record(s).`);
+            }
+            await loadFinalists();
+        };
     }
 
 function openFinalistProfileModal(name, ids) {
@@ -1371,15 +2284,17 @@ function openEditFinalistModal(name, ids) {
 
     async function allCategoriesHaveFinalists() {
         const { data: categories, error } = await supabase
-            .from('categories')
-            .select('name');
+            .from('award_cycle_categories')
+            .select('name').eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__);
         if (error || !categories) return false;
 
         for (const cat of categories) {
             const { count, error: countErr } = await supabase
                 .from('nominations')
                 .select('*', { count: 'exact', head: true })
+                .eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__)
                 .eq('stage', 'finalist')
+                .is('merged_into_id', null)
                 .eq('category', cat.name);
             if (countErr || (count || 0) === 0) return false;
         }
@@ -1395,6 +2310,7 @@ function openEditFinalistModal(name, ids) {
         const { data: allNoms, error } = await supabase
             .from('nominations')
             .select('*')
+            .eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__)
             .order('created_at', { ascending: false })
             .limit(10000);
 
@@ -1405,6 +2321,7 @@ function openEditFinalistModal(name, ids) {
 
         // Store for export (full list)
         window.__ALL_NOMINATIONS__ = allNoms || [];
+        window.__FILTERED_NOMINATIONS__ = [];
         // Build ID map for fast lookup when clicking "Details"
         window.__NOMINATIONS_MAP__ = {};
         (allNoms || []).forEach(nom => { window.__NOMINATIONS_MAP__[nom.id] = nom; });
@@ -1427,15 +2344,17 @@ function openEditFinalistModal(name, ids) {
         if (statusVal !== 'all') {
             filteredRows = filteredRows.filter(nom => nom.status === statusVal);
         }
+        window.__FILTERED_NOMINATIONS__ = filteredRows;
 
         // 4. Group by normalized nominee name
         const groups = {};
         filteredRows.forEach(nom => {
             // Normalize: trim, lowercase, collapse multiple spaces
-            const key = nom.nominee_name.trim().toLowerCase().replace(/\s+/g, ' ');
+            const displayName = (nom.nominee_name || '').trim() || 'Unnamed nominee';
+            const key = displayName.toLowerCase().replace(/\s+/g, ' ');
             if (!groups[key]) {
                 groups[key] = {
-                    displayName: nom.nominee_name.trim(), // keep original casing from first occurrence
+                    displayName, // keep original casing from first occurrence
                     count: 0,
                     lastDate: nom.created_at,
                     records: []
@@ -1454,9 +2373,44 @@ function openEditFinalistModal(name, ids) {
         if (!tbody) return;
         tbody.innerHTML = '';
 
+        // Bind export controls before the empty-results return so Export All
+        // remains available even when the current filters match no rows.
+        const exportBtn = document.getElementById('export-nominations-btn');
+        if (exportBtn) {
+            exportBtn.onclick = () => {
+                const all = window.__ALL_NOMINATIONS__ || [];
+                if (!all.length) return alert('No data to export');
+                exportCSV(all, 'all_nominations');
+            };
+        }
+        const filteredExportBtn = document.getElementById('export-filtered-nominations-btn');
+        if (filteredExportBtn) {
+            filteredExportBtn.onclick = () => {
+                // Reapply the current controls at export time so the CSV
+                // always matches the filters currently shown on screen.
+                const all = window.__ALL_NOMINATIONS__ || [];
+                const nameSearch = (document.getElementById('name-search')?.value || '').trim().toLowerCase();
+                const categoryVal = document.getElementById('category-filter')?.value || 'all';
+                const statusVal = document.getElementById('status-filter')?.value || 'all';
+
+                const filtered = all.filter(nom => {
+                    const matchesName = !nameSearch ||
+                        (nom.nominee_name || '').toLowerCase().includes(nameSearch);
+                    const matchesCategory = categoryVal === 'all' || nom.category === categoryVal;
+                    const matchesStatus = statusVal === 'all' || nom.status === statusVal;
+                    return matchesName && matchesCategory && matchesStatus;
+                });
+
+                window.__FILTERED_NOMINATIONS__ = filtered;
+                if (!filtered.length) return alert('There are no nominations matching the current filters to export.');
+                exportCSV(filtered, 'filtered_nominations');
+            };
+        }
+
         const groupArray = Object.values(groups);
         if (groupArray.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="4" style="padding:15px; color:var(--text-muted); text-align:center;">No nominees match your filters.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="5" style="padding:15px; color:var(--text-muted); text-align:center;">No nominees match your filters.</td></tr>';
+            await loadNominationMergeHistoryPanel();
             return;
         }
 
@@ -1466,53 +2420,67 @@ function openEditFinalistModal(name, ids) {
         groupArray.forEach(group => {
             const tr = document.createElement('tr');
             tr.innerHTML = `
-            <td style="padding: 15px; border-bottom: 1px solid var(--bg-slate); font-weight: 600;">
-                ${group.displayName}
-            </td>
+            <td class="nominee-name-cell" style="padding: 15px; border-bottom: 1px solid var(--bg-slate); font-weight: 600;"></td>
             <td style="padding: 15px; border-bottom: 1px solid var(--bg-slate);">
                 <span class="status-badge" style="background: var(--jci-blue); color: white;">${group.count}</span>
             </td>
             <td style="padding: 15px; border-bottom: 1px solid var(--bg-slate); font-size: 13px;">
                 ${new Date(group.lastDate).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })}
             </td>
+            <td class="nominee-merge-status-cell" style="padding: 15px; border-bottom: 1px solid var(--bg-slate); font-size: 12px;"></td>
             <td style="padding: 15px; border-bottom: 1px solid var(--bg-slate);">
                 <button class="view-btn view-group-trigger" data-name="${group.displayName}">View Submissions</button>
             </td>
         `;
+            tr.querySelector('.nominee-name-cell').textContent = group.displayName;
+            const groupPrimaryIds = new Set((allNoms || [])
+                .map(record => Number(record.merged_into_id)).filter(id => Number.isInteger(id) && id > 0));
+            const duplicateCount = group.records.filter(record => Number(record.merged_into_id) > 0).length;
+            const primaryCount = group.records.filter(record => groupPrimaryIds.has(Number(record.id))).length;
+            const unmergedCount = group.records.length - duplicateCount - primaryCount;
+            const statusParts = [];
+            if (primaryCount) statusParts.push('<span style="display:inline-block;padding:3px 6px;border-radius:10px;background:#dcfce7;color:#166534;margin:2px;">' + primaryCount + ' Primary</span>');
+            if (duplicateCount) statusParts.push('<span style="display:inline-block;padding:3px 6px;border-radius:10px;background:#fef3c7;color:#92400e;margin:2px;">' + duplicateCount + ' Merged</span>');
+            if (unmergedCount) statusParts.push('<span style="display:inline-block;padding:3px 6px;border-radius:10px;background:var(--bg-slate);color:var(--text-muted);margin:2px;">' + unmergedCount + ' Unmerged</span>');
+            tr.querySelector('.nominee-merge-status-cell').innerHTML = statusParts.join('') || '—';
             tbody.appendChild(tr);
         });
+        await loadNominationMergeHistoryPanel();
 
-        // 6. Export button – exports all raw rows (not grouped)
-        const exportBtn = document.getElementById('export-nominations-btn');
-        if (exportBtn) {
-            exportBtn.onclick = () => {
-                const all = window.__ALL_NOMINATIONS__ || [];
-                if (!all.length) return alert('No data to export');
-                exportCSV(all);
-            };
-        }
     }
 
     async function populateCategoryDropdown() {
     const select = document.getElementById('category-filter');
     if (!select) return;
 
-    // Clear existing options (keep the "All Categories" one)
-    select.innerHTML = '<option value="all">All Categories</option>';
+    // Remember the user's choice before refreshing the options.
+    const selectedValue = select.value || 'all';
 
     try {
         const { data: categories, error } = await supabase
-            .from('categories')
+            .from('award_cycle_categories')
             .select('name')
+            .eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__)
             .order('display_order', { ascending: true });
 
-        if (!error && categories) {
-            categories.forEach(cat => {
-                const opt = document.createElement('option');
-                opt.value = cat.name;
-                opt.textContent = cat.name;
-                select.appendChild(opt);
-            });
+        // Keep the existing options if the categories table is empty or unavailable.
+        if (error) {
+            console.warn('Could not load categories for filter', error);
+            return;
+        }
+        if (!categories || categories.length === 0) return;
+
+        select.innerHTML = '<option value="all">All Categories</option>';
+        categories.forEach(cat => {
+            const opt = document.createElement('option');
+            opt.value = cat.name;
+            opt.textContent = cat.name;
+            select.appendChild(opt);
+        });
+
+        // Restore the selected category if it is still available.
+        if ([...select.options].some(option => option.value === selectedValue)) {
+            select.value = selectedValue;
         }
     } catch (e) {
         console.warn('Could not load categories for filter', e);
@@ -1523,205 +2491,17 @@ function openEditFinalistModal(name, ids) {
 // INVITATION FUNCTIONS
 // ==============================================
 
-async function sendInvitationToNominee(nomineeEmail, nomineeName, category) {
-    console.log('📨 Sending invitation to:', nomineeEmail);
-    
+async function sendInvitationToNominee(finalistId) {
     try {
-        // Check if user already exists in auth
-        const { data: { users }, error: listError } = await supabase.auth.admin.listUsers();
-        
-        let userExists = false;
-        if (!listError && users) {
-            userExists = users.some(u => u.email === nomineeEmail);
-        }
-
-        if (userExists) {
-            // User already has an account - send password reset instead
-            const { data, error } = await supabase.auth.resetPasswordForEmail(
-                nomineeEmail,
-                {
-                    redirectTo: window.location.origin + '/set-password-profile-nominee.html'
-                }
-            );
-            
-            if (error) throw error;
-            console.log('✅ Password reset sent to existing user');
-            return { success: true, message: 'Password reset email sent!' };
-        }
-
-        // Step 1: Invite user via Supabase Auth
-        const { data: authData, error: authError } = await supabase.auth.admin.inviteUserByEmail(
-            nomineeEmail,
-            {
-                data: {
-                    nominee_name: nomineeName,
-                    category: category,
-                    invited_at: new Date().toISOString()
-                }
-            }
-        );
-
-        if (authError) {
-            console.error('❌ Auth Error:', authError);
-            
-            // If user already exists, send password reset
-            if (authError.message.includes('already registered')) {
-                const { data, error } = await supabase.auth.resetPasswordForEmail(
-                    nomineeEmail,
-                    {
-                        redirectTo: window.location.origin + '/set-password-profile-nominee.html'
-                    }
-                );
-                if (error) throw error;
-                return { success: true, message: 'Password reset sent to existing user!' };
-            }
-            
-            throw authError;
-        }
-
-        console.log('✅ Invitation sent successfully to:', nomineeEmail);
-        return { success: true, message: 'Invitation sent successfully!' };
-
+        const { data, error } = await supabase.functions.invoke('send-finalist-invitation', {
+            body: { finalistId }
+        });
+        if (error) throw error;
+        if (!data?.success) throw new Error(data?.error || 'Invitation could not be sent.');
+        return { success: true, message: data.message || 'Invitation sent.' };
     } catch (error) {
-        console.error('❌ Invitation failed:', error);
-        return { success: false, error: error.message };
-    }
-}
-
-async function sendInvitationsToFinalists() {
-    // Get all finalists
-    const { data: finalists, error } = await supabase
-        .from('nominations')
-        .select('*')
-        .eq('stage', 'finalist');
-
-    if (error) {
-        console.error('Error fetching finalists:', error);
-        alert('Could not fetch finalists.');
-        return;
-    }
-
-    if (!finalists || finalists.length === 0) {
-        alert('No finalists found.');
-        return;
-    }
-
-    // Group by nominee name to avoid duplicates
-    const uniqueNominees = new Map();
-    finalists.forEach(nom => {
-        const key = nom.nominee_name.trim().toLowerCase().replace(/\s+/g, ' ');
-        if (!uniqueNominees.has(key)) {
-            uniqueNominees.set(key, {
-                name: nom.nominee_name.trim(),
-                email: nom.nominee_email,
-                category: nom.category
-            });
-        }
-    });
-
-    const nomineeList = Array.from(uniqueNominees.values());
-    
-    console.log(`📤 Sending invitations to ${nomineeList.length} nominees...`);
-
-    // Send invitations one by one
-    let successCount = 0;
-    let failCount = 0;
-    const failedEmails = [];
-
-    for (const nominee of nomineeList) {
-        const result = await sendInvitationToNominee(
-            nominee.email,
-            nominee.name,
-            nominee.category
-        );
-
-        if (result.success) {
-            successCount++;
-            console.log(`✅ Sent to ${nominee.name} (${nominee.email})`);
-        } else {
-            failCount++;
-            failedEmails.push(`${nominee.name} (${nominee.email}): ${result.error}`);
-            console.error(`❌ Failed for ${nominee.name}: ${result.error}`);
-        }
-
-        // Small delay to avoid rate limiting
-        await new Promise(resolve => setTimeout(resolve, 1000));
-    }
-
-    // Show detailed results
-    let message = `📨 Invitation Summary\n\n✅ Success: ${successCount}\n❌ Failed: ${failCount}`;
-    
-    if (failedEmails.length > 0) {
-        message += `\n\nFailed:\n${failedEmails.join('\n')}`;
-    }
-    
-    alert(message);
-    console.log('📊 Invitation Summary:', { successCount, failCount, failedEmails });
-}
-
-// Add this to your scripts.js file
-
-async function sendInvitationToNominee(nomineeEmail, nomineeName, category) {
-    console.log('📨 Sending invitation to:', nomineeEmail);
-    
-    try {
-        // First, check if user already exists
-        const { data: existingUser } = await supabase
-            .from('nominations')
-            .select('user_id')
-            .eq('nominee_email', nomineeEmail)
-            .single();
-
-        if (existingUser?.user_id) {
-            // User already has an account - send password reset instead
-            const { data, error } = await supabase.auth.resetPasswordForEmail(
-                nomineeEmail,
-                {
-                    redirectTo: window.location.origin + '/set-password-profile-nominee.html'
-                }
-            );
-            
-            if (error) throw error;
-            console.log('✅ Password reset sent to existing user');
-            return { success: true, message: 'Password reset email sent!' };
-        }
-
-        // Step 1: Invite user via Supabase Auth
-        const { data: authData, error: authError } = await supabase.auth.admin.inviteUserByEmail(
-            nomineeEmail,
-            {
-                data: {
-                    nominee_name: nomineeName,
-                    category: category,
-                    invited_at: new Date().toISOString()
-                }
-            }
-        );
-
-        if (authError) {
-            console.error('❌ Auth Error:', authError);
-            
-            // If user already exists, send password reset
-            if (authError.message.includes('already registered')) {
-                const { data, error } = await supabase.auth.resetPasswordForEmail(
-                    nomineeEmail,
-                    {
-                        redirectTo: window.location.origin + '/set-password-profile-nominee.html'
-                    }
-                );
-                if (error) throw error;
-                return { success: true, message: 'Password reset sent to existing user!' };
-            }
-            
-            throw authError;
-        }
-
-        console.log('✅ Invitation sent successfully to:', nomineeEmail);
-        return { success: true, message: 'Invitation sent successfully!' };
-
-    } catch (error) {
-        console.error('❌ Invitation failed:', error);
-        return { success: false, error: error.message };
+        console.error('Invitation failed:', error);
+        return { success: false, error: error.message || 'Invitation failed.' };
     }
 }
 
@@ -1731,6 +2511,7 @@ async function sendInvitationsToFinalists() {
     const { data: finalists, error } = await supabase
         .from('nominations')
         .select('*')
+        .eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__)
         .eq('stage', 'finalist');
 
     if (error) {
@@ -1739,17 +2520,23 @@ async function sendInvitationsToFinalists() {
         return;
     }
 
-    if (!finalists || finalists.length === 0) {
-        alert('No finalists found.');
+    const eligibleFinalists = (finalists || []).filter(nominee =>
+        !nominee.merged_into_id && String(nominee.nominee_email || '').trim()
+    );
+    if (!eligibleFinalists.length) {
+        alert('No unmerged finalists with email addresses were found in the active award year.');
         return;
     }
+    if (!window.confirm('Send invitation emails to ' + eligibleFinalists.length + ' finalist record(s) in TOYP ' +
+        (window.__ACTIVE_AWARD_CYCLE__?.year || '') + '? This will send real emails.')) return;
 
     // Group by nominee name to avoid duplicates
     const uniqueNominees = new Map();
-    finalists.forEach(nom => {
-        const key = nom.nominee_name.trim().toLowerCase().replace(/\s+/g, ' ');
+    eligibleFinalists.forEach(nom => {
+        const key = String(nom.nominee_name || '').trim().toLowerCase().replace(/\s+/g, ' ');
         if (!uniqueNominees.has(key)) {
             uniqueNominees.set(key, {
+                id: nom.id,
                 name: nom.nominee_name.trim(),
                 email: nom.nominee_email,
                 category: nom.category
@@ -1766,11 +2553,7 @@ async function sendInvitationsToFinalists() {
     let failCount = 0;
 
     for (const nominee of nomineeList) {
-        const result = await sendInvitationToNominee(
-            nominee.email,
-            nominee.name,
-            nominee.category
-        );
+        const result = await sendInvitationToNominee(nominee.id);
 
         if (result.success) {
             successCount++;
@@ -1788,69 +2571,63 @@ async function sendInvitationsToFinalists() {
 }
 
     async function finalizeAndNotify() {
-        if (!confirm('Are you sure? This will LOCK all current finalists and send emails to their email addresses. This cannot be undone.')) return;
+        if (!window.__ACTIVE_AWARD_CYCLE_ID__ || !window.__ACTIVE_AWARD_CYCLE__) { alert('The active award year is not loaded. Refresh before finalizing.'); return; }
+        if (!(await allCategoriesHaveFinalists())) { alert('Finalization is not ready: every official category must have at least one unmerged finalist in the active year.'); return; }
+        if (!confirm('Are you sure? This will LOCK all current finalists in TOYP ' + window.__ACTIVE_AWARD_CYCLE__.year + ' and send their official nominee invitations. This cannot be undone.')) return;
 
-    const finalizeBtn = document.getElementById('finalize-notify-btn');
-    finalizeBtn.disabled = true;
-    finalizeBtn.innerHTML = '<i class="bx bx-loader-alt bx-spin"></i> Finalizing...';
-
-    try {
-        // 1. Fetch all current finalists
-        const { data: finalists, error: fetchErr } = await supabase
-            .from('nominations')
-            .select('id, nominee_name, nominee_email, category, nominee_phone')
-            .eq('stage', 'finalist');
-
-        if (fetchErr || !finalists || finalists.length === 0) {
-            alert('No finalists to finalize.');
-            finalizeBtn.disabled = false;
-            finalizeBtn.innerHTML = '<i class="bx bx-lock-alt"></i> Finalize & Notify';
-            return;
+        const finalizeBtn = document.getElementById('finalize-notify-btn');
+        if (finalizeBtn) {
+            finalizeBtn.disabled = true;
+            finalizeBtn.innerHTML = '<i class="bx bx-loader-alt bx-spin"></i> Finalizing...';
         }
 
-        // 2. Lock finalists (set finalized_at)
-        const { error: updateErr } = await supabase
-            .from('nominations')
-            .update({ finalized_at: new Date().toISOString() })
-            .eq('stage', 'finalist');
+        try {
+            const { data: finalists, error: fetchErr } = await supabase
+                .from('nominations')
+                .select('id, nominee_name, nominee_email, category, nominee_phone')
+                .eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__)
+                .eq('stage', 'finalist')
+                .is('merged_into_id', null);
 
-        if (updateErr) {
-            alert('Failed to lock finalists: ' + updateErr.message);
-            finalizeBtn.disabled = false;
-            finalizeBtn.innerHTML = '<i class="bx bx-lock-alt"></i> Finalize & Notify';
-            return;
+            if (fetchErr) throw fetchErr;
+            if (!finalists?.length) {
+                alert('No finalists to finalize.');
+                return;
+            }
+
+            const { error: updateErr } = await supabase
+                .from('nominations')
+                .update({ finalized_at: new Date().toISOString() })
+                .eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__)
+                .eq('stage', 'finalist')
+                .is('merged_into_id', null);
+            if (updateErr) throw updateErr;
+
+            let successCount = 0;
+            let failCount = 0;
+            const results = [];
+            for (const finalist of finalists) {
+                const result = await sendInvitationToNominee(finalist.id);
+                if (result.success) successCount++;
+                else failCount++;
+                results.push({ name: finalist.nominee_name, email: finalist.nominee_email, ...result });
+                await new Promise(resolve => setTimeout(resolve, 1000));
+            }
+
+            alert(`Finalists finalized. Invitations sent: ${successCount}. Failed: ${failCount}. See console for details.`);
+            console.log('Finalist invitation results:', results);
+            showWhatsAppPanel(finalists);
+        } catch (err) {
+            console.error('Finalization error', err);
+            alert('Finalization or invitation processing failed: ' + (err.message || 'Unknown error'));
+        } finally {
+            if (finalizeBtn) {
+                finalizeBtn.disabled = false;
+                finalizeBtn.innerHTML = '<i class="bx bx-lock-alt"></i> Finalize & Notify';
+            }
+            loadFinalists();
         }
-
-        // 3. Call the edge function with the finalists list
-        const { data: response, error: fnErr } = await supabase.functions.invoke('send-finalist-emails', {
-            body: { finalists }
-        });
-
-        if (fnErr) {
-            console.error('Edge function error:', fnErr);
-            alert('Finalists locked, but account creation/email sending failed. Check console.');
-        } else {
-            const results = response?.results || [];
-            const successCount = response?.summary?.successful || 0;
-            const total = finalists.length;
-            alert(`✅ Finalized! ${successCount}/${total} accounts created and notified.`);
-            // Optionally show detailed results in console
-            console.log('Detailed results:', results);
-        }
-
-        // 4. Show WhatsApp panel (optional)
-        showWhatsAppPanel(finalists);
-
-    } catch (err) {
-        console.error('Finalization error', err);
-        alert('An unexpected error occurred.');
-    } finally {
-        finalizeBtn.disabled = true;
-        finalizeBtn.innerHTML = '<i class="bx bx-check"></i> Finalized';
-        loadFinalists();
     }
-}
-
 
     function showWhatsAppPanel(finalists) {
         const panel = document.getElementById('whatsapp-panel');
@@ -1944,276 +2721,362 @@ async function sendInvitationsToFinalists() {
 
 
 
-async function showMergeSuggestions() {
-    const allRows = window.__ALL_NOMINATIONS__ || [];
-    if (!allRows.length) {
-        alert('No data loaded.');
-        return;
+// Potential duplicate detection is advisory only. It never changes nomination records.
+function normalizeNomineeName(value = '') {
+    return String(value || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+        .toLocaleLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+function normalizeNomineeEmail(record) {
+    return String(record.nominee_email || record.primary_email || '').trim().toLowerCase();
+}
+function normalizeNomineePhone(record) {
+    const values = [record.nominee_phone, record.whatsapp_contact, record.other_contact]
+        .map(value => String(value || '').replace(/\D/g, '')).filter(value => value.length >= 7);
+    return [...new Set(values.flatMap(value => value.length >= 10 ? [value, value.slice(-10)] : [value]))];
+}
+function nomineeNameSimilarity(left, right) {
+    if (!left || !right) return 0;
+    if (left === right) return 1;
+    const a = left.split(' ').filter(Boolean), b = right.split(' ').filter(Boolean);
+    const shared = a.filter(token => b.includes(token)).length;
+    const tokenScore = (2 * shared) / Math.max(1, a.length + b.length);
+    const maxLength = Math.max(left.length, right.length);
+    if (maxLength > 80) return tokenScore;
+    let previous = Array.from({ length: right.length + 1 }, (_, i) => i);
+    for (let i = 1; i <= left.length; i++) {
+        const current = [i];
+        for (let j = 1; j <= right.length; j++) current[j] = Math.min(
+            current[j - 1] + 1, previous[j] + 1,
+            previous[j - 1] + (left[i - 1] === right[j - 1] ? 0 : 1)
+        );
+        previous = current;
     }
+    return Math.max(1 - previous[right.length] / maxLength, tokenScore);
+}
+function buildPotentialDuplicatePairs(rows) {
+    const activeRows = (rows || []).filter(record => !record.merged_into_id && record.nominee_name);
+    const byCategory = new Map();
+    activeRows.forEach(record => {
+        const category = String(record.category || '').trim();
+        if (!byCategory.has(category)) byCategory.set(category, []);
+        byCategory.get(category).push(record);
+    });
 
-    // --- 1. Get unique normalized names ---
-    const nameMap = new Map();
-    allRows.forEach(nom => {
-        const key = nom.nominee_name.trim().toLowerCase().replace(/\s+/g, ' ');
-        if (!nameMap.has(key)) {
-            nameMap.set(key, {
-                display: nom.nominee_name.trim(),
-                count: 0,
-                ids: []
+    const groups = [];
+    byCategory.forEach((categoryRows, category) => {
+        const parent = categoryRows.map((_, index) => index);
+        const find = index => {
+            while (parent[index] !== index) {
+                parent[index] = parent[parent[index]];
+                index = parent[index];
+            }
+            return index;
+        };
+        const union = (left, right) => {
+            const rootLeft = find(left), rootRight = find(right);
+            if (rootLeft !== rootRight) parent[rootRight] = rootLeft;
+        };
+
+        // Candidate discovery and similarity use nominee names only.
+        // Category is the outer grouping boundary; email and phone are not compared.
+        const buckets = new Map();
+        categoryRows.forEach((record, index) => {
+            const name = normalizeNomineeName(record.nominee_name);
+            const keys = new Set();
+            const tokens = new Set(name.split(' ').filter(token => token.length > 1));
+            if (name.length >= 4) keys.add('prefix:' + name.slice(0, 4));
+            tokens.forEach(token => {
+                if (token.length >= 3) keys.add('token:' + token);
             });
-        }
-        const entry = nameMap.get(key);
-        entry.count++;
-        entry.ids.push(nom.id);
-    });
+            keys.forEach(key => {
+                if (!buckets.has(key)) buckets.set(key, []);
+                buckets.get(key).push(index);
+            });
+        });
 
-    const uniqueNames = Array.from(nameMap.values());
-
-    // --- 2. Build union-find for all similar pairs ---
-    // Map each name display to its index
-    const indexMap = new Map();
-    uniqueNames.forEach((item, idx) => indexMap.set(item.display, idx));
-
-    // Union-Find helpers
-    const parent = Array.from({ length: uniqueNames.length }, (_, i) => i);
-    function find(x) {
-        while (parent[x] !== x) {
-            parent[x] = parent[parent[x]];
-            x = parent[x];
-        }
-        return x;
-    }
-    function union(a, b) {
-        const ra = find(a), rb = find(b);
-        if (ra !== rb) parent[rb] = ra;
-    }
-
-    // Fuse.js to find all similar pairs
-    const fuse = new Fuse(uniqueNames, {
-        keys: ['display'],
-        threshold: 0.5,          // slightly looser for better recall
-        includeScore: true
-    });
-
-    // For each name, find all similar names and union them
-    for (let i = 0; i < uniqueNames.length; i++) {
-        const nameObj = uniqueNames[i];
-        const results = fuse.search(nameObj.display);
-        results.forEach(result => {
-            const other = result.item;
-            if (other.display === nameObj.display) return;
-            const j = indexMap.get(other.display);
-            if (j !== undefined && result.score <= 0.5) {
-                union(i, j);
+        const candidatePairs = new Set();
+        buckets.forEach(indices => {
+            if (indices.length > 2500) return;
+            for (let i = 0; i < indices.length; i++) {
+                for (let j = i + 1; j < indices.length; j++) {
+                    const left = Math.min(indices[i], indices[j]);
+                    const right = Math.max(indices[i], indices[j]);
+                    candidatePairs.add(left + ':' + right);
+                }
             }
         });
-    }
 
-    // --- 3. Build groups from connected components ---
-    const groupsMap = new Map();  // root -> { names: [], ids: [], totalCount: 0 }
-    for (let i = 0; i < uniqueNames.length; i++) {
-        const root = find(i);
-        if (!groupsMap.has(root)) {
-            groupsMap.set(root, { names: [], ids: [], totalCount: 0 });
-        }
-        const group = groupsMap.get(root);
-        const item = uniqueNames[i];
-        group.names.push(item);
-        group.ids.push(...item.ids);
-        group.totalCount += item.count;
-    }
+        candidatePairs.forEach(pairKey => {
+            const [leftIndex, rightIndex] = pairKey.split(':').map(Number);
+            const leftName = normalizeNomineeName(categoryRows[leftIndex].nominee_name);
+            const rightName = normalizeNomineeName(categoryRows[rightIndex].nominee_name);
+            const similarity = nomineeNameSimilarity(leftName, rightName);
+            if (leftName && rightName && (leftName === rightName || similarity >= 0.84)) {
+                union(leftIndex, rightIndex);
+            }
+        });
 
-    // Convert to array, keep only groups with at least 2 different names
-    let groups = [];
-    groupsMap.forEach((group, root) => {
-        if (group.names.length > 1) {
-            // Determine primary: the name with highest count
-            group.names.sort((a, b) => b.count - a.count);
+        const components = new Map();
+        categoryRows.forEach((record, index) => {
+            const root = find(index);
+            if (!components.has(root)) components.set(root, []);
+            components.get(root).push(record);
+        });
+
+        components.forEach(records => {
+            if (records.length < 2) return;
+            const names = [...new Set(records.map(record => String(record.nominee_name).trim()))];
+            const normalizedNames = records.map(record => normalizeNomineeName(record.nominee_name));
+            const exactNameGroup = new Set(normalizedNames).size === 1;
             groups.push({
-                primary: group.names[0],
-                variants: group.names.slice(1),
-                totalCount: group.totalCount,
-                allIds: group.ids
+                display: names.join(' · '),
+                records,
+                category,
+                matchReason: exactNameGroup
+                    ? 'Same normalized nominee name and category'
+                    : 'Connected group of similar nominee names in the same category',
+                matchConfidence: exactNameGroup
+                    ? 'Exact name group — verify each nomination'
+                    : 'Name similarity group — review every nomination',
+                matchScore: Math.round(Math.min(...records.map(record =>
+                    Math.max(...records.map(other =>
+                        nomineeNameSimilarity(
+                            normalizeNomineeName(record.nominee_name),
+                            normalizeNomineeName(other.nominee_name)
+                        )
+                    ))
+                )) * 100)
             });
-        }
+        });
     });
 
-    // Store for detail view
-    window.__mergeGroups = groups;
-
-    // --- 4. Build main list HTML ---
-    let html = '<div style="max-height: 400px; overflow-y: auto;">';
-
-    html += `
-    <div style="display:flex; justify-content:flex-end; margin-bottom:12px;">
-        <button class="view-btn refresh-groups-btn" style="font-size:12px;">
-            <i class='bx bx-refresh'></i> Refresh Groups
-        </button>
-        <button class="view-btn manual-merge-btn" style="font-size:12px; margin-left:8px;">
-    <i class='bx bx-git-merge'></i> Manual Merge
-</button>
-    </div>`;
-
-    if (groups.length === 0) {
-        html += '<p>No potential duplicates found.</p>';
-    } else {
-        groups.forEach((group, index) => {
-            const variantCount = group.variants.length;
-            const variantPreview = group.variants.map(v => `${v.display} (${v.count})`).join(', ');
-            html += `
-            <div style="border:1px solid var(--border-color); border-radius:8px; padding:12px; margin-bottom:10px;">
-                <div style="display: flex; justify-content: space-between; align-items: center;">
-                    <div>
-                        <strong>${group.primary.display}</strong> (${group.primary.count} entries)
-                        <br/><small style="color:var(--text-muted);">${variantCount} similar name(s): ${variantPreview}</small>
-                    </div>
-                    <button class="view-btn open-group-btn" data-group="${index}">
-                        <i class='bx bx-expand-vertical'></i> Open
-                    </button>
-                </div>
-            </div>`;
-        });
-    }
-    html += '</div>';
-
-    // --- 5. Render logs (unchanged) ---
-    const logs = window.__mergeLogs || [];
-    html += '<div id="merge-logs" style="margin-top:16px; border-top:1px solid var(--border-color); padding-top:12px; max-height:150px; overflow-y:auto; background:#f9fafb; border-radius:6px; padding:8px;">';
-    if (logs.length === 0) {
-        html += '<p style="color:var(--text-muted); font-size:12px;">No merge actions yet.</p>';
-    } else {
-        logs.forEach(log => {
-            const icon = log.success ? '<i class="bx bx-check-circle" style="color:#22c55e;"></i>' : '<i class="bx bx-error-circle" style="color:#ef4444;"></i>';
-            html += `<div style="font-size:12px; margin-bottom:4px;">${icon} ${log.message}</div>`;
-        });
-    }
-    html += '</div>';
-
-    // Close button
-    html += '<div style="margin-top:20px; text-align:right;"><button class="btn-secondary close-modal">Close</button></div>';
-
-    // --- 6. Set modal content ---
-    const modal = document.getElementById('detailsModal');
-    document.getElementById('modal-title').textContent = 'Merge Suggestions';
-    document.getElementById('modal-subtitle').textContent = 'Groups of similar names';
-    document.getElementById('modal-data').innerHTML = html;
-    modal.style.display = 'flex';
+    return groups.sort((a, b) =>
+        b.records.length - a.records.length ||
+        b.matchScore - a.matchScore ||
+        a.display.localeCompare(b.display));
 }
-
-function openManualMergeModal() {
-    const allRows = window.__ALL_NOMINATIONS__ || [];
-    if (!allRows.length) {
-        alert('No data loaded.');
-        return;
-    }
-
-    // Get unique names (display version)
-    const uniqueNames = [...new Set(allRows.map(n => n.nominee_name.trim()))].sort();
-
-    let html = `
-        <div style="display:flex; flex-direction:column; gap:16px;">
-            <p>Select the name to <strong>replace</strong> (source) and the correct name (target).</p>
-
-            <div>
-                <label style="font-weight:600; display:block; margin-bottom:4px;">Source name (to be replaced)</label>
-                <input type="text" id="source-name-input" list="source-list" placeholder="Type or select a name" style="width:100%; padding:8px; border:1px solid var(--border-color); border-radius:6px;">
-                <datalist id="source-list">
-                    ${uniqueNames.map(n => `<option value="${n}">`).join('')}
-                </datalist>
-            </div>
-
-            <div>
-                <label style="font-weight:600; display:block; margin-bottom:4px;">Target name (correct spelling)</label>
-                <input type="text" id="target-name-input" list="target-list" placeholder="Type or select a name" style="width:100%; padding:8px; border:1px solid var(--border-color); border-radius:6px;">
-                <datalist id="target-list">
-                    ${uniqueNames.map(n => `<option value="${n}">`).join('')}
-                </datalist>
-            </div>
-
-            <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:8px;">
-                <button class="btn-secondary back-to-groups-btn">Cancel</button>
-                <button class="btn-primary" id="execute-manual-merge-btn">
-                    <i class='bx bx-git-merge'></i> Merge
-                </button>
-            </div>
-        </div>
-    `;
-
-    document.getElementById('modal-title').textContent = 'Manual Merge';
-    document.getElementById('modal-subtitle').textContent = 'Merge one name into another';
+function showMultipleNominations() {
+    const rows = window.__ALL_NOMINATIONS__ || [];
+    if (!rows.length) { alert('No nomination data is loaded.'); return; }
+    const groups = buildPotentialDuplicatePairs(rows);
+    window.__nomineeTrackingGroups = groups;
+    const html = '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px;">' +
+        '<p style="margin:0;color:var(--text-muted);font-size:13px;">Nominations are grouped by similar nominee names within the same award category. Review every record in a group; suggestions never merge records automatically.</p>' +
+        '<button class="view-btn refresh-groups-btn" style="font-size:12px;"><i class="bx bx-refresh"></i> Refresh</button></div>' +
+        (groups.length ? '<div style="max-height:480px;overflow-y:auto;">' + groups.map((group, index) =>
+            '<div style="border:1px solid var(--border-color);border-radius:8px;padding:12px;margin-bottom:9px;">' +
+            '<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">' +
+            '<div style="min-width:0;"><strong>' + escapeHTML(group.category || 'Unspecified category') + '</strong>' +
+            '<div style="margin-top:5px;font-size:12px;color:var(--text-muted);">' + group.records.length + ' nominations · ' + escapeHTML(group.display) + '</div>' +
+            '<div style="margin-top:5px;font-size:12px;color:var(--text-muted);">' + escapeHTML(group.matchReason) + '</div>' +
+            '<div style="margin-top:5px;font-size:12px;color:#b45309;">' + escapeHTML(group.matchConfidence) + '</div></div>' +
+            '<button class="view-btn open-nominee-group-btn" data-group="' + index + '"><i class="bx bx-search-alt"></i> Review group</button>' +
+            '</div></div>').join('') + '</div>' :
+            '<div style="padding:20px;text-align:center;color:var(--text-muted);">No similar nominee-name groups were detected within the same categories.</div>') +
+        '<div style="margin-top:14px;text-align:right;"><button class="btn-secondary close-modal">Close</button></div>';
+    document.getElementById('modal-title').textContent = 'Potential Duplicate Suggestions';
+    document.getElementById('modal-subtitle').textContent = groups.length + ' nomination group(s) for administrator review · no records changed';
     document.getElementById('modal-data').innerHTML = html;
     document.getElementById('detailsModal').style.display = 'flex';
 }
-
-function showMergeGroupDetail(groupIndex) {
-    const groups = window.__mergeGroups || [];
-    const group = groups[groupIndex];
-    if (!group) return;
-
-    // Ensure we work on the current group data (variants may have been removed)
-    const currentGroup = group;
-    const allCandidates = [currentGroup.primary, ...currentGroup.variants];
-
-    let html = `
-        <div style="margin-bottom:16px;">
-            <button class="view-btn back-to-groups-btn">
-                <i class='bx bx-arrow-back'></i> Back to list
-            </button>
-        </div>
-        <p style="margin-bottom:12px; font-weight:600;">Select the correct spelling for this group:</p>
-        <div style="max-height:350px; overflow-y:auto; margin-bottom:16px;">
-    `;
-
-    allCandidates.forEach((candidate, idx) => {
-        const isPrimary = idx === 0;
-        const checked = isPrimary ? 'checked' : '';
-        html += `
-            <div style="display:flex; align-items:center; padding:8px; border:1px solid var(--border-color); border-radius:6px; margin-bottom:6px; ${isPrimary ? 'background: #f0f9ff;' : ''}">
-                <label style="display:flex; align-items:center; flex:1; cursor:pointer; margin:0;">
-                    <input type="radio" name="selected-name" value="${candidate.display}" data-ids="${candidate.ids.join(',')}" ${checked} style="margin-right:8px;">
-                    <div>
-                        <strong>${candidate.display}</strong>
-                        <span style="font-size:12px; color:var(--text-muted);"> (${candidate.count} entries)</span>
-                        ${isPrimary ? '<span style="font-size:10px; background:var(--jci-blue); color:#fff; padding:1px 6px; border-radius:4px; margin-left:6px;">main</span>' : ''}
-                    </div>
-                </label>
-                ${!isPrimary ? `
-                <button class="view-btn remove-variant-btn" data-group="${groupIndex}" data-name="${candidate.display}" style="color:#ef4444; font-size:11px; padding:2px 8px; margin-left:8px;" title="Remove this variant from the group">
-                    <i class='bx bx-x'></i> Remove
-                </button>` : ''}
-            </div>
-        `;
+async function getAdminAccessToken() {
+    const { data: { session }, error } = await supabase.auth.getSession();
+    if (error || !session?.access_token) throw new Error('Your administrator session has expired. Please sign in again.');
+    return session.access_token;
+}
+async function adminMergeRequest(method, body) {
+    const { data, error } = await supabase.functions.invoke('nomination-merges', {
+        method,
+        body: body || undefined,
+        headers: method === 'GET' ? { 'x-award-cycle-id': String(window.__ACTIVE_AWARD_CYCLE_ID__ || '') } : undefined
     });
+    if (error) {
+        let detail = error.message || 'The merge request could not be completed.';
+        try {
+            const context = error.context;
+            if (context && typeof context.json === 'function') {
+                const payload = await context.json();
+                if (payload?.error) detail = payload.error;
+            }
+        } catch (_) {}
+        throw new Error(detail);
+    }
+    if (!data?.success) throw new Error(data?.error || 'The merge request could not be completed.');
+    return data;
+}
+async function loadNominationMergeHistoryPanel() {
+    const summary = document.getElementById('nomination-merge-status-summary');
+    const history = document.getElementById('nomination-merge-history-list');
+    const countLabel = document.getElementById('nomination-merge-history-count');
+    if (!summary || !history) return;
 
-    html += `
-        </div>
-        <div style="display:flex; justify-content:flex-end; gap:10px;">
-            <button class="btn-secondary close-modal">Cancel</button>
-            ${currentGroup.variants.length > 0 ? `
-            <button class="btn-primary merge-group-btn" data-group="${groupIndex}">
-                <i class='bx bx-git-merge'></i> Merge all into selected name
-            </button>` : '<span style="color:var(--text-muted);">No variants left to merge.</span>'}
-        </div>
-    `;
+    const nominations = window.__ALL_NOMINATIONS__ || [];
+    const primaryIds = new Set(nominations.map(record => Number(record.merged_into_id))
+        .filter(id => Number.isInteger(id) && id > 0));
+    const duplicateCount = nominations.filter(record => Number(record.merged_into_id) > 0).length;
+    const primaryCount = nominations.filter(record => primaryIds.has(Number(record.id))).length;
+    const standaloneCount = Math.max(0, nominations.length - duplicateCount - primaryCount);
 
-    document.getElementById('modal-subtitle').textContent = `Editing: ${currentGroup.primary.display}`;
-    document.getElementById('modal-data').innerHTML = html;
+    summary.innerHTML = [
+        ['Total nominations', nominations.length, 'var(--jci-blue)'],
+        ['Primary records', primaryCount, '#166534'],
+        ['Merged duplicates', duplicateCount, '#b45309'],
+        ['Unmerged records', standaloneCount, 'var(--text-muted)']
+    ].map(([label, value, color]) =>
+        '<div style="padding:12px;background:var(--bg-slate);border-radius:8px;">' +
+        '<div style="font-size:11px;color:var(--text-muted);">' + escapeHTML(label) + '</div>' +
+        '<strong style="display:block;font-size:22px;margin-top:4px;color:' + color + ';">' +
+        escapeHTML(value) + '</strong></div>'
+    ).join('');
+
+    history.innerHTML = '<p style="color:var(--text-muted);font-size:13px;">Loading merge history…</p>';
+    try {
+        const result = await adminMergeRequest('GET');
+        if (!result.ready) {
+            history.innerHTML = '<p style="padding:12px;background:var(--bg-slate);border-radius:8px;font-size:13px;">' +
+                escapeHTML(result.message || 'Merge history is currently unavailable.') + '</p>';
+            if (countLabel) countLabel.textContent = 'Unavailable';
+            return;
+        }
+
+        // Audit history is global; show only actions whose primary record belongs to this year.
+        const activeIds = new Set(nominations.map(record => Number(record.id)));
+        const auditRows = (result.data || []).filter(item =>
+            activeIds.has(Number(item.primary_nomination_id)) ||
+            (item.duplicate_nomination_ids || []).some(id => activeIds.has(Number(id)))
+        );
+        if (countLabel) countLabel.textContent = auditRows.length + ' recorded action(s) in this year';
+        if (!auditRows.length) {
+            history.innerHTML = '<p style="padding:12px;background:var(--bg-slate);border-radius:8px;color:var(--text-muted);font-size:13px;">No merge actions have been recorded yet.</p>';
+            return;
+        }
+
+        const byId = new Map(nominations.map(record => [Number(record.id), record]));
+        history.innerHTML = auditRows.slice(0, 8).map(item => {
+            const primary = byId.get(Number(item.primary_nomination_id));
+            const duplicateNames = (item.duplicate_nomination_ids || []).map(id => {
+                const duplicate = byId.get(Number(id));
+                return ' #' + escapeHTML(id) + ' ' + escapeHTML(duplicate?.nominee_name || 'Nomination');
+            }).join(' · ');
+            const reversed = Boolean(item.undone_at);
+            return '<article style="border:1px solid var(--border-color);border-radius:8px;padding:12px;margin-bottom:8px;">' +
+                '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">' +
+                '<strong style="font-size:13px;">Merge #' + escapeHTML(item.id) + ' · ' +
+                escapeHTML(primary?.nominee_name || ('Primary #' + item.primary_nomination_id)) + '</strong>' +
+                '<span class="status-badge" style="background:' + (reversed ? '#e5e7eb' : '#dcfce7') +
+                ';color:' + (reversed ? '#374151' : '#166534') + ';">' + (reversed ? 'Reversed' : 'Active') + '</span></div>' +
+                '<div style="font-size:12px;color:var(--text-muted);margin-top:6px;">' +
+                escapeHTML(primary?.category || 'Category unavailable') + ' · Primary #' +
+                escapeHTML(item.primary_nomination_id) + '</div>' +
+                '<div style="font-size:12px;margin-top:6px;">Duplicates:' + (duplicateNames || ' None listed') + '</div>' +
+                '<div style="font-size:12px;color:var(--text-muted);margin-top:6px;">Reason: ' +
+                escapeHTML(item.merge_reason || 'Not recorded') + '</div>' +
+                '<div style="font-size:11px;color:var(--text-muted);margin-top:6px;">' +
+                escapeHTML(item.performed_at ? new Date(item.performed_at).toLocaleString() : 'Date unavailable') +
+                (reversed ? ' · Reversed ' + escapeHTML(new Date(item.undone_at).toLocaleString()) : '') +
+                '</div></article>';
+        }).join('') + (auditRows.length > 8
+            ? '<p style="font-size:12px;color:var(--text-muted);">Showing the 8 most recent of ' + auditRows.length + ' actions. Open Manage / Reverse to view the full history.</p>'
+            : '');
+    } catch (error) {
+        history.innerHTML = '<p style="color:#b45309;font-size:13px;">Could not load merge history: ' +
+            escapeHTML(error.message) + '</p>';
+        if (countLabel) countLabel.textContent = 'Load failed';
+    }
 }
 
+async function showNominationMergeHistory() {
+    document.getElementById('modal-title').textContent = 'Nomination Merge History';
+    document.getElementById('modal-subtitle').textContent = 'Audited administrator actions';
+    document.getElementById('modal-data').innerHTML = '<p>Loading merge history…</p>';
+    document.getElementById('detailsModal').style.display = 'flex';
+    try {
+        const result = await adminMergeRequest('GET');
+        if (!result.ready) {
+            document.getElementById('modal-data').innerHTML =
+                '<p style="padding:14px;background:var(--bg-slate);border-radius:8px;">' +
+                escapeHTML(result.message || 'The merge migration is not active.') +
+                ' No merge or reversal action is available until the database migration is installed.</p>';
+            return;
+        }
+        const activeIds = new Set((window.__ALL_NOMINATIONS__ || []).map(record => Number(record.id)));
+        const rows = (result.data || []).filter(item =>
+            activeIds.has(Number(item.primary_nomination_id)) ||
+            (item.duplicate_nomination_ids || []).some(id => activeIds.has(Number(id)))
+        );
+        document.getElementById('modal-data').innerHTML = rows.length ? rows.map(item =>
+            '<div style="border:1px solid var(--border-color);border-radius:8px;padding:12px;margin-bottom:10px;">' +
+            '<strong>Merge #' + escapeHTML(item.id) + '</strong> · Primary #' + escapeHTML(item.primary_nomination_id) +
+            '<div style="font-size:12px;color:var(--text-muted);margin-top:5px;">Primary nominee: ' +
+            escapeHTML((window.__NOMINATIONS_MAP__ || {})[item.primary_nomination_id]?.nominee_name || 'Name unavailable') + '</div>' +
+            '<div style="font-size:12px;color:var(--text-muted);margin-top:5px;">Duplicates: ' +
+            escapeHTML((item.duplicate_nomination_ids || []).map(id => '#' + id + ' ' +
+                ((window.__NOMINATIONS_MAP__ || {})[id]?.nominee_name || 'Name unavailable')).join(' · ')) + '</div>' +
+            '<div style="font-size:12px;margin-top:5px;">Reason: ' + escapeHTML(item.merge_reason || 'Not recorded') + '</div>' +
+            '<div style="font-size:12px;color:var(--text-muted);margin-top:5px;">' +
+            escapeHTML(item.performed_at ? new Date(item.performed_at).toLocaleString() : '') +
+            (item.undone_at ? ' · Reversed ' + escapeHTML(new Date(item.undone_at).toLocaleString()) +
+                ' · ' + escapeHTML(item.undo_reason || '') : '') + '</div>' +
+            (item.undone_at ? '' :
+                '<div style="margin-top:10px;"><input class="undo-merge-reason" data-audit-id="' + escapeHTML(item.id) +
+                '" placeholder="Reason for reversal (at least 10 characters)" style="width:100%;padding:9px;border:1px solid var(--border-color);border-radius:6px;">' +
+                '<button class="btn-secondary undo-nomination-merge-btn" data-audit-id="' + escapeHTML(item.id) +
+                '" style="margin-top:8px;">Reverse this merge</button></div>') +
+            '</div>').join('') : '<p>No merge actions have been recorded.</p>';
+    } catch (error) {
+        document.getElementById('modal-data').innerHTML =
+            '<p style="color:#b45309;">' + escapeHTML(error.message) + '</p>';
+    }
+}
+// Shared limit for the review modal and delegated merge submit handler.
+const MAX_MERGE_DUPLICATES = 50;
+
+async function showNomineeGroupDetail(groupIndex) {
+    const group = (window.__nomineeTrackingGroups || [])[Number(groupIndex)];
+    if (!group) return;
+    const records = group.records || [];
+    const rows = records.map(record => {
+        const date = record.created_at ? new Date(record.created_at).toLocaleString() : 'Date unavailable';
+        const phones = normalizeNomineePhone(record);
+        return '<tr>' +
+            '<td style="padding:10px;border-bottom:1px solid var(--bg-slate);">' + escapeHTML(record.id) + '</td>' +
+            '<td style="padding:10px;border-bottom:1px solid var(--bg-slate);">' + escapeHTML(record.nominee_name || '—') + '</td>' +
+            '<td style="padding:10px;border-bottom:1px solid var(--bg-slate);">' + escapeHTML(normalizeNomineeEmail(record) || '—') + '</td>' +
+            '<td style="padding:10px;border-bottom:1px solid var(--bg-slate);">' + escapeHTML(phones.join(', ') || '—') + '</td>' +
+            '<td style="padding:10px;border-bottom:1px solid var(--bg-slate);">' + escapeHTML(record.status || '—') + '</td>' +
+            '<td style="padding:10px;border-bottom:1px solid var(--bg-slate);">' + escapeHTML(date) + '</td></tr>';
+    }).join('');
+    document.getElementById('modal-title').textContent = 'Review nomination group (' + records.length + ')';
+    document.getElementById('modal-subtitle').textContent = 'TOYP ' + (window.__ACTIVE_AWARD_CYCLE__?.year || '') + ' · ' + (group.category || 'Unspecified category');
+    document.getElementById('modal-data').innerHTML =
+        '<button class="view-btn back-to-groups-btn" style="margin-bottom:12px;">' +
+        (window.__judgementMergeContext ? '← Back to judgement candidates' : '← Back to suggestions') + '</button>' +
+        '<button class="btn-secondary merge-history-btn" style="margin:0 0 12px 8px;">View merge history</button>' +
+        '<div style="padding:12px;background:var(--bg-slate);border-radius:8px;margin-bottom:14px;">' +
+        '<strong>' + escapeHTML(group.matchConfidence || 'Suggested match') + '</strong>' +
+        '<p style="font-size:12px;color:var(--text-muted);margin:8px 0 0;">' +
+        escapeHTML(group.matchReason || '') + '. This is only a suggestion. Review every record carefully; similar names do not prove identity.</p>' +
+        '<p style="font-size:12px;margin:8px 0 0;">Merge and bulk nominee identity changes are disabled. Duplicate suggestions are review-only until the audited database migration is approved and activated. No records have been changed.</p></div>' +
+        '<div class="table-responsive"><table style="width:100%;min-width:900px;border-collapse:collapse;text-align:left;">' +
+        '<thead><tr style="font-size:11px;color:var(--text-muted);"><th style="padding:10px;">ID</th><th style="padding:10px;">NOMINEE</th>' +
+        '<th style="padding:10px;">EMAIL</th><th style="padding:10px;">PHONE</th><th style="padding:10px;">STATUS</th><th style="padding:10px;">SUBMITTED</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+    document.getElementById('detailsModal').style.display = 'flex';
+}
+// Legacy merge functions are intentionally retained but are not exposed or callable from the UI.
     // Helper to generate CSV (placed outside, e.g., after loadNominations)
-    function exportCSV(items) {
+    function exportCSV(items, exportType = 'nominations') {
         const headers = ['id', 'nominee_name', 'nominee_email', 'nominator_email', 'category', 'faculty', 'department', 'level', 'status', 'whatsapp_contact', 'reason', 'created_at'];
         const csvRows = [headers.join(',')];
         items.forEach(it => {
             const row = headers.map(h => '"' + String(it[h] || '').replace(/"/g, '""') + '"').join(',');
             csvRows.push(row);
         });
-        const csv = csvRows.join('\n');
+        const csv = '\uFEFF' + csvRows.join('\r\n');
         const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `nominations_export_${new Date().toISOString().slice(0, 10)}.csv`;
+        a.download = `${exportType}_${new Date().toISOString().slice(0, 10)}.csv`;
         a.click();
         URL.revokeObjectURL(url);
     }
@@ -2221,14 +3084,24 @@ function showMergeGroupDetail(groupIndex) {
     // Event Delegation
     document.addEventListener('click', async (e) => {
         // ----- Apply filters -----
-        if (e.target.id === 'apply-filters-btn') {
+        if (e.target.closest('#apply-filters-btn')) {
+            await loadNominations();
+            return;
+        }
+        if (e.target.closest('#clear-nomination-filters-btn')) {
+            const search = document.getElementById('name-search');
+            const category = document.getElementById('category-filter');
+            const status = document.getElementById('status-filter');
+            if (search) search.value = '';
+            if (category) category.value = 'all';
+            if (status) status.value = 'all';
             await loadNominations();
             return;
         }
 
         // ----- Open single nomination details (profile card) -----
-        if (e.target.classList.contains('review-trigger')) {
-            const id = e.target.getAttribute('data-id');
+        if (e.target.closest('.review-trigger')) {
+            const id = e.target.closest('.review-trigger').getAttribute('data-id');
             const nom = (window.__NOMINATIONS_MAP__ || {})[id];
             if (nom) {
                 openNominationModal(nom);
@@ -2281,6 +3154,7 @@ if (e.target.id === 'save-finalist-details-btn') {
         const { error: nameErr } = await supabase
             .from('nominations')
             .update({ nominee_name: newName })
+            .eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__)
             .in('id', ids);
         if (nameErr) throw nameErr;
 
@@ -2299,6 +3173,7 @@ if (e.target.id === 'save-finalist-details-btn') {
             const { error: contactErr } = await supabase
                 .from('nominations')
                 .update(updatePayload)
+                .eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__)
                 .in('id', ids);
             if (contactErr) throw contactErr;
         }
@@ -2324,11 +3199,11 @@ if (e.target.id === 'save-finalist-details-btn') {
 }
 
         // ----- Open grouped submissions list -----
-        if (e.target.classList.contains('view-group-trigger')) {
-            const displayName = e.target.getAttribute('data-name');
+        if (e.target.closest('.view-group-trigger')) {
+            const displayName = e.target.closest('.view-group-trigger').getAttribute('data-name');
             const allRows = window.__ALL_NOMINATIONS__ || [];
             const matching = allRows.filter(nom =>
-                nom.nominee_name.trim().toLowerCase().replace(/\s+/g, ' ') === displayName.toLowerCase().replace(/\s+/g, ' ')
+                (nom.nominee_name || '').trim().toLowerCase().replace(/\s+/g, ' ') === (displayName || '').toLowerCase().replace(/\s+/g, ' ')
             );
 
             let rowsHtml = '';
@@ -2380,7 +3255,7 @@ if (e.target.id === 'save-finalist-details-btn') {
         if (e.target.classList.contains('remove-finalist-btn')) {
             const ids = e.target.getAttribute('data-ids').split(',').map(Number);
             if (!confirm('Remove these finalists? Stage will revert to nominated.')) return;
-            await supabase.from('nominations').update({ stage: 'nominated' }).in('id', ids);
+            await supabase.from('nominations').update({ stage: 'nominated' }).eq('cycle_id', window.__ACTIVE_AWARD_CYCLE_ID__).in('id', ids);
             loadFinalists();
             return;
         }
@@ -2394,171 +3269,126 @@ if (e.target.classList.contains('view-nominee-finalist') || e.target.closest('.v
     return;
 }
 
-        // Show merge suggestions
-        if (e.target.id === 'show-merge-suggestions-btn') {
-            showMergeSuggestions();
+        // Administrator-confirmed nomination merge. This calls the protected API and audited RPC.
+        if (e.target.closest('.execute-nomination-merge-btn')) {
+            const button = e.target.closest('.execute-nomination-merge-btn');
+            const mergeReview = document.getElementById('modal-data');
+            const primary = mergeReview?.querySelector('input[name="merge-primary-choice"]:checked');
+            const primaryId = primary ? Number(primary.value) : NaN;
+            const selectedDuplicateValues = Array.from(
+                mergeReview?.querySelectorAll('.merge-duplicate-choice:checked') || []
+            ).map(input => Number(input.value));
+            const duplicateIds = [...new Set(selectedDuplicateValues.filter(id =>
+                Number.isSafeInteger(id) && id > 0 && id !== primaryId
+            ))];
+            const reason = mergeReview?.querySelector('#nomination-merge-reason')?.value.trim() || '';
+            if (!Number.isSafeInteger(primaryId) || primaryId < 1 || !duplicateIds.length ||
+                duplicateIds.length > MAX_MERGE_DUPLICATES) {
+                alert('Choose one valid primary record and between 1 and 50 distinct duplicate records.');
+                return;
+            }
+            if (reason.length < 10) {
+                alert('Please provide a meaningful merge reason of at least 10 characters.');
+                return;
+            }
+            if (!confirm('Confirm linking ' + duplicateIds.length + ' nomination record(s) to primary #' + primaryId + '? Original records and votes will be retained.')) return;
+            button.disabled = true;
+            try {
+                const result = await adminMergeRequest('POST', {
+                    action: 'merge', primary_id: primaryId, duplicate_ids: duplicateIds, reason
+                });
+                showToast(result.merged + ' nomination record(s) linked and audited.');
+                const judgementContext = window.__judgementMergeContext;
+                if (judgementContext?.refreshAfterMerge) {
+                    try {
+                        await judgementContext.refreshAfterMerge();
+                    } catch (refreshError) {
+                        console.error('Merge completed, but the judgement list could not refresh:', refreshError);
+                        judgementContext.returnToJudgement?.();
+                        alert('The merge completed successfully, but the judgement list could not refresh. Please reopen Begin Judgement to reload the latest records.');
+                    }
+                } else {
+                    await loadNominations();
+                    showMultipleNominations();
+                }
+            } catch (error) {
+                alert('Merge was not completed: ' + error.message);
+                button.disabled = false;
+            }
             return;
         }
 
-        // ---- Open Manual Merge modal ----
-if (e.target.classList.contains('manual-merge-btn') || e.target.closest('.manual-merge-btn')) {
-    openManualMergeModal();
-    return;
-}
-
-// ---- Execute manual merge ----
-if (e.target.id === 'execute-manual-merge-btn') {
-    const sourceInput = document.getElementById('source-name-input');
-    const targetInput = document.getElementById('target-name-input');
-    if (!sourceInput || !targetInput) return;
-
-    const source = sourceInput.value.trim();
-    const target = targetInput.value.trim();
-
-    if (!source || !target) {
-        alert('Please fill in both names.');
-        return;
-    }
-    if (source === target) {
-        alert('Source and target are the same.');
-        return;
-    }
-
-    if (!confirm(`Merge ALL entries from "${source}" into "${target}"? This cannot be undone.`)) return;
-
-    const btn = document.getElementById('execute-manual-merge-btn');
-    btn.disabled = true;
-    btn.innerHTML = '<i class="bx bx-loader-alt bx-spin"></i> Merging...';
-
-    try {
-        const { error } = await supabase
-            .from('nominations')
-            .update({ nominee_name: target })
-            .eq('nominee_name', source);
-
-        if (error) throw error;
-
-        window.__mergeLogs.push({
-            success: true,
-            message: `Manual merge: "${source}" → "${target}"`
-        });
-        if (typeof showToast === 'function') showToast(`Merged "${source}" → "${target}"`);
-
-    } catch (err) {
-        console.error(err);
-        window.__mergeLogs.push({
-            success: false,
-            message: `Manual merge failed: ${err.message}`
-        });
-        if (typeof showToast === 'function') showToast(`Merge failed`, false);
-    }
-
-    await loadNominations().catch(e => console.error(e));
-    showMergeSuggestions();  // return to updated list
-    return;
-}
-
-
-        // ---- Remove a variant from a merge group ----
-if (e.target.classList.contains('remove-variant-btn') || e.target.closest('.remove-variant-btn')) {
-    const btn = e.target.closest('.remove-variant-btn');
-    const groupIndex = parseInt(btn.getAttribute('data-group'), 10);
-    const nameToRemove = btn.getAttribute('data-name');
-    const groups = window.__mergeGroups || [];
-    const group = groups[groupIndex];
-    if (!group) return;
-
-    // Remove the variant from the group
-    group.variants = group.variants.filter(v => v.display !== nameToRemove);
-
-    // If no variants left, optionally remove the whole group from the list
-    if (group.variants.length === 0) {
-        // You could remove the group entirely:
-        // groups.splice(groupIndex, 1);
-        // But we'll just let the detail view show "No variants left" for now.
-    }
-
-    // Refresh the detail view
-    showMergeGroupDetail(groupIndex);
-    return;
-}
-
-if (e.target.classList.contains('refresh-groups-btn') || e.target.closest('.refresh-groups-btn')) {
-    // Re-run the merge suggestions algorithm with fresh data
-    await loadNominations().catch(e => console.error(e));  // ensure latest data
-    await showMergeSuggestions();
-    return;
-}
-
-        // ---- FINALIZE & NOTIFY BUTTON ----
-        if (e.target.id === 'finalize-notify-btn') {
-            finalizeAndNotify();
+        if (e.target.closest('#refresh-nomination-merge-history-btn')) {
+            await loadNominationMergeHistoryPanel();
+            return;
+        }
+        if (e.target.closest('#open-nomination-merge-history-btn')) {
+            await showNominationMergeHistory();
+            return;
+        }
+        if (e.target.closest('.merge-history-btn')) {
+            await showNominationMergeHistory();
             return;
         }
 
-        // ---- CLOSE WHATSAPP PANEL ----
-        if (e.target.id === 'close-whatsapp-panel') {
-            document.getElementById('whatsapp-panel').style.display = 'none';
+        if (e.target.closest('.undo-nomination-merge-btn')) {
+            const button = e.target.closest('.undo-nomination-merge-btn');
+            const auditId = Number(button.dataset.auditId);
+            const reasonInput = document.querySelector('.undo-merge-reason[data-audit-id="' + auditId + '"]');
+            const reason = reasonInput?.value.trim() || '';
+            if (reason.length < 10) {
+                alert('Please provide a reversal reason of at least 10 characters.');
+                return;
+            }
+            if (!confirm('Reverse merge #' + auditId + '? The database will refuse if later dependencies make reversal unsafe.')) return;
+            button.disabled = true;
+            try {
+                const result = await adminMergeRequest('POST', { action: 'undo', audit_id: auditId, reason });
+                showToast(result.reversed + ' nomination link(s) reversed.');
+                await loadNominations();
+                await showNominationMergeHistory();
+            } catch (error) {
+                alert('Reversal was not completed: ' + error.message);
+                button.disabled = false;
+            }
             return;
         }
 
-        // ---- SEND WHATSAPP BUTTON (main list) ----
-        if (e.target.classList.contains('send-whatsapp-btn') || e.target.closest('.send-whatsapp-btn')) {
-            const btn = e.target.closest('.send-whatsapp-btn');
-            const name = btn.getAttribute('data-name');
-            const phones = JSON.parse(btn.getAttribute('data-phones'));
-            handleWhatsAppSend(name, phones);
+        // Open read-only multiple-nomination tracking
+        if (e.target.closest('#show-merge-suggestions-btn')) {
+            showMultipleNominations();
             return;
         }
 
-        // ===== SEND INVITATIONS BUTTON =====
-if (e.target.id === 'send-invitations-btn') {
-    if (!confirm('Send invitation emails to all finalists? They will receive a link to set up their profiles.')) return;
-    
-    const btn = e.target;
-    btn.disabled = true;
-    btn.innerHTML = '<i class="bx bx-loader-alt bx-spin"></i> Sending...';
-    
-    await sendInvitationsToFinalists();
-    
-    btn.disabled = false;
-    btn.innerHTML = '<i class="bx bx-envelope"></i> Send Invitations';
-    return;
-}
-
-if (e.target.id === 'test-invite-btn') {
-        const testEmail = prompt('Enter email to test with:', 'test@example.com');
-        if (!testEmail) return;
-        
-        const testName = prompt('Enter nominee name:', 'Test Nominee');
-        if (!testName) return;
-        
-        const testCategory = prompt('Enter category:', 'Business Leadership');
-        if (!testCategory) return;
-        
-        console.log('🧪 Testing with:', { testEmail, testName, testCategory });
-        
-        const btn = e.target;
-        btn.disabled = true;
-        btn.innerHTML = '<i class="bx bx-loader-alt bx-spin"></i> Sending...';
-        
-        const result = await sendInvitationToNominee(
-            testEmail,
-            testName,
-            testCategory
-        );
-        
-        if (result.success) {
-            alert(`✅ Invitation sent to ${testEmail}\nCheck your inbox/spam folder.`);
-        } else {
-            alert(`❌ Failed: ${result.error}`);
+        // Open all original nomination records in a name-based group
+        if (e.target.closest('.open-nominee-group-btn')) {
+            showNomineeGroupDetail(e.target.closest('.open-nominee-group-btn').dataset.group);
+            return;
         }
-        
-        btn.disabled = false;
-        btn.innerHTML = '<i class="bx bx-test-tube"></i> Test Invite';
-        return;
-    }
 
+        // Inspect an individual original nomination without changing it.
+        if (e.target.closest('.view-nomination-detail-btn')) {
+            const id = e.target.closest('.view-nomination-detail-btn').dataset.nominationId;
+            const nomination = (window.__NOMINATIONS_MAP__ || {})[id];
+            if (nomination) openNominationModal(nomination);
+            return;
+        }
+
+        // Bulk finalist identity edits are also disabled because they overwrite multiple nomination records.
+        if (e.target.closest('#edit-finalist-profile-btn, #save-finalist-details-btn')) {
+            e.preventDefault();
+            alert('Bulk nominee identity edits are disabled. Original nomination details must remain unchanged.');
+            return;
+        }
+
+        // Legacy merge controls are blocked. Keep their implementation for possible restoration.
+        if (e.target.closest('.manual-merge-btn, #execute-manual-merge-btn, .merge-group-btn, .remove-variant-btn')) {
+            e.preventDefault();
+            alert('Merge actions are disabled. All nomination records must remain unchanged.');
+            return;
+        }
+
+        // Legacy name-overwrite merge implementation removed; only audited RPC merge is supported.
         // ---- SEND TO SINGLE WHATSAPP NUMBER (popup) ----
         if (e.target.classList.contains('send-single-wa') || e.target.closest('.send-single-wa')) {
             const btn = e.target.closest('.send-single-wa');
@@ -2572,90 +3402,8 @@ if (e.target.id === 'test-invite-btn') {
             return;
         }
 
-    // ---- Open group detail ----
-if (e.target.classList.contains('open-group-btn') || e.target.closest('.open-group-btn')) {
-    const btn = e.target.closest('.open-group-btn');
-    const groupIndex = btn.getAttribute('data-group');
-    showMergeGroupDetail(groupIndex);
-    return;
-}
+    // Legacy direct nomination-name updates removed. Use the audited merge workflow.
 
-// ---- Back to groups list ----
-if (e.target.classList.contains('back-to-groups-btn') || e.target.closest('.back-to-groups-btn')) {
-    showMergeSuggestions();
-    return;
-}
-
-// ---- Merge group (from detail view) ----
-if (e.target.classList.contains('merge-group-btn') || e.target.closest('.merge-group-btn')) {
-    const btn = e.target.closest('.merge-group-btn');
-    const groupIndex = btn.getAttribute('data-group');
-    const groups = window.__mergeGroups || [];
-    const group = groups[groupIndex];
-    if (!group) return;
-
-    // Get selected name and its IDs
-    const selectedRadio = document.querySelector('input[name="selected-name"]:checked');
-    if (!selectedRadio) {
-        alert('Please select a name.');
-        return;
-    }
-    const keepName = selectedRadio.value;
-    const keepIds = selectedRadio.getAttribute('data-ids').split(',').map(Number);
-
-    // Collect all other IDs from the group (variants + primary if not selected)
-    const allOtherIds = [];
-    const allCandidates = [group.primary, ...group.variants];
-    allCandidates.forEach(c => {
-        if (c.display !== keepName) {
-            allOtherIds.push(...c.ids);
-        }
-    });
-
-    if (allOtherIds.length === 0) {
-        alert('Nothing to merge.');
-        return;
-    }
-
-    if (!confirm(`Merge all entries into "${keepName}"? This will update ${allOtherIds.length} entries.`)) return;
-
-    // Disable merge button
-    document.querySelectorAll('.merge-group-btn').forEach(b => b.disabled = true);
-    btn.innerHTML = '<i class="bx bx-loader-alt bx-spin"></i> Merging...';
-
-    try {
-        const chunkSize = 50;
-        for (let i = 0; i < allOtherIds.length; i += chunkSize) {
-            const chunk = allOtherIds.slice(i, i + chunkSize);
-            const { error } = await supabase
-                .from('nominations')
-                .update({ nominee_name: keepName })
-                .in('id', chunk);
-            if (error) throw error;
-        }
-
-        window.__mergeLogs.push({
-            success: true,
-            message: `Merged ${allOtherIds.length} entries into "${keepName}"`
-        });
-        if (typeof showToast === 'function') showToast(`All merged into "${keepName}"`);
-
-    } catch (err) {
-        console.error(err);
-        window.__mergeLogs.push({
-            success: false,
-            message: `Merge failed: ${err.message}`
-        });
-        if (typeof showToast === 'function') showToast(`Merge failed`, false);
-    }
-
-    // Refresh data and return to main list
-    await loadNominations().catch(e => console.error(e));
-    await showMergeSuggestions();
-    return;
-}
-    
-    
 
 
 });

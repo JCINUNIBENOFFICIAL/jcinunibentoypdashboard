@@ -31,7 +31,7 @@
                 <label style="display: block; margin-bottom: 8px; font-weight: 600; font-size: 14px; color: var(--jci-black);">Admin Email</label>
                 <div class="input-wrapper" style="position: relative;">
                     <i class='bx bx-envelope' style="position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--text-muted);"></i>
-                    <input type="email" id="email" placeholder="admin@jcinuniben.org" required 
+                    <input type="email" id="email" placeholder="admin@jcinuniben.com" required 
                            style="width: 100%; padding: 12px 12px 12px 40px; border: 1px solid var(--border-color); border-radius: 8px; outline: none; transition: 0.3s;">
                 </div>
             </div>
@@ -79,7 +79,7 @@
                     <label style="display: block; margin-bottom: 8px; font-weight: 600; font-size: 14px;">Email Address</label>
                     <div class="input-wrapper" style="position: relative;">
                         <i class='bx bx-envelope' style="position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--text-muted);"></i>
-                        <input type="email" placeholder="admin@jcinuniben.org" style="width: 100%; padding: 12px 12px 12px 40px; border: 1px solid var(--border-color); border-radius: 8px;">
+                        <input type="email" placeholder="admin@jcinuniben.com" style="width: 100%; padding: 12px 12px 12px 40px; border: 1px solid var(--border-color); border-radius: 8px;">
                     </div>
                 </div>
             </div>
@@ -101,11 +101,30 @@
     window.SUPABASE_ANON_KEY
   );
 
-  // If already logged in, go to dashboard as admin
-  const { data: { user } } = await supabase.auth.getUser();
-  if (user) {
-    localStorage.setItem('activeUserRole', 'admin');
-    window.location.href = 'dashboard.html';
+  async function verifyAdminSession(accessToken) {
+    const { data, error } = await supabase.functions.invoke('verify-admin', {
+      headers: { Authorization: 'Bearer ' + accessToken }
+    });
+    if (error) {
+      const details = data?.error || error.message;
+      throw new Error(details || 'Unable to verify administrator access.');
+    }
+    if (!data?.success) {
+      throw new Error(data?.error || 'This account is not authorized for the TOYP administrator dashboard.');
+    }
+    return data.profile;
+  }
+
+  const { data: { session: existingSession } } = await supabase.auth.getSession();
+  if (existingSession) {
+    try {
+      await verifyAdminSession(existingSession.access_token);
+      window.location.replace('dashboard.html');
+    } catch (error) {
+      await supabase.auth.signOut();
+      document.getElementById('errorText').innerText = error.message;
+      document.getElementById('loginError').style.display = 'flex';
+    }
   }
 
   document.getElementById('loginForm').addEventListener('submit', async (e) => {
@@ -143,9 +162,19 @@
       return;
     }
 
-    // All logged in users are admins
-    localStorage.setItem('activeUserRole', 'admin');
-    window.location.href = 'dashboard.html';
+    try {
+      await verifyAdminSession(data.session.access_token);
+    } catch (authorizationError) {
+      await supabase.auth.signOut();
+      btn.disabled = false;
+      btnText.innerText = "Sign In";
+      btnIcon.style.display = 'block';
+      loader.style.display = 'none';
+      document.getElementById('errorText').innerText = authorizationError.message;
+      errorBox.style.display = 'flex';
+      return;
+    }
+    window.location.replace('dashboard.html');
   });
 </script>
 </body>
