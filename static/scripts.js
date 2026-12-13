@@ -1133,6 +1133,14 @@ navItems.forEach(item => {
             const finalistBody = document.getElementById('finalist-table-body');
             if (finalistBody) finalistBody.innerHTML = '<tr><td colspan="6" style="padding:15px;text-align:center;color:#b91c1c;">Could not load the complete finalist-stage list.</td></tr>';
         } else {
+            const finalistSearch = document.getElementById('finalist-record-search');
+            const clearFinalistSearch = document.getElementById('clear-finalist-record-search');
+            if (finalistSearch) finalistSearch.oninput = () => renderFinalistTable(finalistList);
+            if (clearFinalistSearch) clearFinalistSearch.onclick = () => {
+                if (finalistSearch) finalistSearch.value = '';
+                renderFinalistTable(finalistList);
+                finalistSearch?.focus();
+            };
             renderFinalistTable(finalistList);
         }
 
@@ -1970,19 +1978,48 @@ $$ LANGUAGE plpgsql;
                     ids: [],
                     allEligible: true,
                     anyEligible: false,
-                    isFinalized: false
+                    isFinalized: false,
+                    searchText: []
                 });
             }
             const group = grouped.get(key);
             group.votes += Number(n.votes || 0);
             group.flagged = group.flagged || Boolean(n.flagged);
             group.ids.push(Number(n.id));
+            group.searchText.push(
+                String(n.id || ''),
+                String(n.nominee_email || ''),
+                String(n.primary_email || ''),
+                String(n.whatsapp_contact || ''),
+                String(n.faculty || ''),
+                String(n.department || '')
+            );
             group.allEligible = group.allEligible && n.ready_for_voting === true;
             group.anyEligible = group.anyEligible || n.ready_for_voting === true;
             group.isFinalized = group.isFinalized || Boolean(n.finalized_at);
         });
 
-        for (const group of grouped.values()) {
+        const searchInput = document.getElementById('finalist-record-search');
+        const searchQuery = String(searchInput?.value || '').trim().toLowerCase();
+        const allGroups = [...grouped.values()];
+        const visibleGroups = allGroups.filter(group => {
+            if (!searchQuery) return true;
+            const searchable = [group.name, group.category, ...group.searchText].join(' ').toLowerCase();
+            return searchable.includes(searchQuery);
+        });
+
+        const searchCount = document.getElementById('finalist-search-result-count');
+        if (searchCount) {
+            searchCount.textContent = searchQuery
+                ? `Showing ${visibleGroups.length} of ${allGroups.length} nominee/category records`
+                : `Showing all ${allGroups.length} nominee/category records`;
+        }
+
+        if (visibleGroups.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="6" style="padding:24px;text-align:center;color:var(--text-muted);">${searchQuery ? 'No finalist-stage records match your search.' : 'No finalists yet.'}</td></tr>`;
+        }
+
+        for (const group of visibleGroups) {
             const ids = group.ids.filter(Number.isInteger);
             const idsAttribute = ids.join(',');
             const eligibilityLabel = group.allEligible
@@ -2017,7 +2054,9 @@ $$ LANGUAGE plpgsql;
 
         const uniqueNames = new Set(finalists.map(n => String(n.nominee_name || '').trim()));
         const countBadge = document.getElementById('finalist-count-badge');
-        if (countBadge) countBadge.textContent = uniqueNames.size;
+        if (countBadge) countBadge.textContent = searchQuery
+            ? `${new Set(visibleGroups.map(group => group.name)).size} / ${uniqueNames.size}`
+            : uniqueNames.size;
 
         // Assign once per render; the handler updates only ready_for_voting via
         // a narrowly scoped, administrator-checked database function.
