@@ -2048,3 +2048,58 @@ body.dashboard-body{overflow-x:hidden}
         -webkit-overflow-scrolling: touch;
     }
 }
+
+
+/* Finalist-stage records: quick search */
+.finalist-record-search {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin: 0 0 16px;
+}
+.finalist-record-search-input {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    flex: 1 1 360px;
+    min-width: 0;
+    padding: 7px 9px 7px 13px;
+    border: 1px solid var(--border-color, #e5e7eb);
+    border-radius: 11px;
+    background: var(--white, #fff);
+}
+.finalist-record-search-input > i {
+    color: var(--text-muted);
+    font-size: 18px;
+    flex: 0 0 auto;
+}
+.finalist-record-search-input input {
+    flex: 1 1 auto;
+    min-width: 0;
+    width: 100%;
+    padding: 8px 2px;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    box-shadow: none;
+}
+.finalist-record-search-input input:focus {
+    outline: 0;
+    box-shadow: none;
+}
+.finalist-record-search-input button {
+    flex: 0 0 auto;
+    white-space: nowrap;
+}
+.finalist-search-result-count {
+    color: var(--text-muted);
+    font-size: 12px;
+}
+@media (max-width: 600px) {
+    .finalist-record-search { align-items: stretch; }
+    .finalist-record-search-input { flex-basis: 100%; }
+    .finalist-record-search-input button { padding: 9px 11px; }
+    .finalist-search-result-count { width: 100%; }
+}
