@@ -3044,7 +3044,7 @@ async function showNomineeGroupDetail(groupIndex) {
             '<td style="padding:10px;border-bottom:1px solid var(--bg-slate);">' + escapeHTML(phones.join(', ') || '—') + '</td>' +
             '<td style="padding:10px;border-bottom:1px solid var(--bg-slate);">' + escapeHTML(record.status || '—') + '</td>' +
             '<td style="padding:10px;border-bottom:1px solid var(--bg-slate);">' + escapeHTML(date) + '</td>' +
-            '<td style="padding:10px;border-bottom:1px solid var(--bg-slate);"><label style="display:flex;align-items:center;gap:7px;"><input type="checkbox" class="merge-duplicate-choice" value="' + id + '"' + (index === 0 ? ' disabled' : '') + '> Duplicate</label></td></tr>';
+            '<td style="padding:10px;border-bottom:1px solid var(--bg-slate);"><label style="display:flex;align-items:center;gap:7px;"><input type="checkbox" class="merge-duplicate-choice" value="' + id + '"> Duplicate</label></td></tr>';
     }).join('');
     document.getElementById('modal-title').textContent = 'Review nomination group (' + activeRecords.length + ')';
     document.getElementById('modal-subtitle').textContent = 'TOYP ' + (window.__ACTIVE_AWARD_CYCLE__?.year || '') + ' · ' + (group.category || 'Unspecified category');
