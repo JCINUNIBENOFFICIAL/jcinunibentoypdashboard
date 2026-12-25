@@ -79,7 +79,7 @@ serve(async (req) => {
     await sendGmailEmail({ to: email, subject, text: textBody, html: htmlBody });
 
     const { error: updateError } = await auth.admin.from("nominations").update({
-      invitation_status: action === "invitation" ? "sent" : "password_reset_sent",
+      invitation_status: "sent",
       invitation_sent_at: new Date().toISOString(),
     }).eq("id", finalistId).eq("cycle_id", cycle.id);
     if (updateError) throw updateError;
