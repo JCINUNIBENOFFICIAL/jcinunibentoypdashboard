@@ -1075,6 +1075,8 @@ navItems.forEach(item => {
 
         const cats = categories || [];
         const finalistList = finalistResult.data || [];
+        // Keep finalist-stage records available to the finalist View/Edit modals.
+        window.__FINALIST_NOMINATIONS__ = finalistList;
         const finalistNote = document.getElementById('finalist-data-quality-note');
         if (finalistNote) {
             if (finalistResult.error || approvedResult.error) {
@@ -2095,9 +2097,10 @@ $$ LANGUAGE plpgsql;
     }
 
 function openFinalistProfileModal(name, ids) {
-    const allRows = window.__ALL_NOMINATIONS__ || [];
-    // Get all nominations matching these IDs (should be all rows for that grouped name)
-    const records = allRows.filter(n => ids.includes(n.id));
+    const allRows = window.__FINALIST_NOMINATIONS__ || window.__ALL_NOMINATIONS__ || [];
+    // Match grouped finalist IDs consistently, regardless of string/number representation.
+    const idSet = new Set((ids || []).map(Number));
+    const records = allRows.filter(n => idSet.has(Number(n.id)));
 
     if (records.length === 0) {
         alert('No data found for this finalist.');
@@ -2180,8 +2183,9 @@ function openFinalistProfileModal(name, ids) {
 }
 
 function openEditFinalistModal(name, ids) {
-    const allRows = window.__ALL_NOMINATIONS__ || [];
-    const records = allRows.filter(n => ids.includes(n.id));
+    const allRows = window.__FINALIST_NOMINATIONS__ || window.__ALL_NOMINATIONS__ || [];
+    const idSet = new Set((ids || []).map(Number));
+    const records = allRows.filter(n => idSet.has(Number(n.id)));
 
     if (records.length === 0) {
         alert('No data found for this finalist.');
