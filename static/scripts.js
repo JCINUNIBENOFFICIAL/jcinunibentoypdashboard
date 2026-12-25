@@ -12,20 +12,15 @@ const currentUser = {
     isAuthenticated: false
 };
 
-// Capture-phase protection executes before legacy element-level click handlers.
-// Review-only mode remains in force until the audited database migration is
-// explicitly approved and activated on the intended Supabase project.
+// Keep bulk finalist identity edits disabled; nomination merges use the audited
+// nomination-merges Edge Function and database RPC below.
 document.addEventListener('click', (event) => {
     const target = event.target instanceof Element ? event.target : null;
-    const blocked = target?.closest(
-        '#edit-finalist-profile-btn, #save-finalist-details-btn, .execute-nomination-merge-btn, ' +
-        '.manual-merge-btn, #execute-manual-merge-btn, .merge-group-btn, .remove-variant-btn'
-    );
-    if (!blocked) return;
+    if (!target?.closest('#edit-finalist-profile-btn, #save-finalist-details-btn')) return;
     event.preventDefault();
     event.stopPropagation();
     event.stopImmediatePropagation();
-    alert('Merge and bulk nominee identity changes are disabled. Duplicate suggestions remain review-only until the audited database migration is approved and activated.');
+    alert('Bulk nominee identity edits are disabled. Original nomination details must remain unchanged.');
 }, true);
 
 
@@ -530,10 +525,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     // Update your Click Listener for Voting
     // Event Delegation
     document.addEventListener('click', async (e) => {
-        // Hard-stop all legacy bulk identity edits and merge actions before their handlers run.
-        if (e.target.closest('#edit-finalist-profile-btn, #save-finalist-details-btn, .manual-merge-btn, #execute-manual-merge-btn, .merge-group-btn, .remove-variant-btn')) {
+        // Keep bulk finalist identity edits disabled. Audited nomination merge
+        // controls are handled by the protected handler in the nominations view.
+        if (e.target.closest('#edit-finalist-profile-btn, #save-finalist-details-btn')) {
             e.preventDefault();
-            alert('Merge and bulk nominee identity edits are disabled. Original nomination records must remain unchanged.');
+            alert('Bulk nominee identity edits are disabled. Original nomination details must remain unchanged.');
             return;
         }
         const reviewPair = e.target.closest('.open-nominee-group-btn');
@@ -3035,18 +3031,22 @@ async function showNomineeGroupDetail(groupIndex) {
     const group = (window.__nomineeTrackingGroups || [])[Number(groupIndex)];
     if (!group) return;
     const records = group.records || [];
-    const rows = records.map(record => {
+    const activeRecords = records.filter(record => !record.merged_into_id);
+    const rows = activeRecords.map((record, index) => {
         const date = record.created_at ? new Date(record.created_at).toLocaleString() : 'Date unavailable';
         const phones = normalizeNomineePhone(record);
+        const id = Number(record.id);
         return '<tr>' +
-            '<td style="padding:10px;border-bottom:1px solid var(--bg-slate);">' + escapeHTML(record.id) + '</td>' +
+            '<td style="padding:10px;border-bottom:1px solid var(--bg-slate);"><label style="display:flex;align-items:center;gap:7px;"><input type="radio" name="merge-primary-choice" value="' + id + '"' + (index === 0 ? ' checked' : '') + '> Primary</label></td>' +
+            '<td style="padding:10px;border-bottom:1px solid var(--bg-slate);">' + escapeHTML(id) + '</td>' +
             '<td style="padding:10px;border-bottom:1px solid var(--bg-slate);">' + escapeHTML(record.nominee_name || '—') + '</td>' +
             '<td style="padding:10px;border-bottom:1px solid var(--bg-slate);">' + escapeHTML(normalizeNomineeEmail(record) || '—') + '</td>' +
             '<td style="padding:10px;border-bottom:1px solid var(--bg-slate);">' + escapeHTML(phones.join(', ') || '—') + '</td>' +
             '<td style="padding:10px;border-bottom:1px solid var(--bg-slate);">' + escapeHTML(record.status || '—') + '</td>' +
-            '<td style="padding:10px;border-bottom:1px solid var(--bg-slate);">' + escapeHTML(date) + '</td></tr>';
+            '<td style="padding:10px;border-bottom:1px solid var(--bg-slate);">' + escapeHTML(date) + '</td>' +
+            '<td style="padding:10px;border-bottom:1px solid var(--bg-slate);"><label style="display:flex;align-items:center;gap:7px;"><input type="checkbox" class="merge-duplicate-choice" value="' + id + '"' + (index === 0 ? ' disabled' : '') + '> Duplicate</label></td></tr>';
     }).join('');
-    document.getElementById('modal-title').textContent = 'Review nomination group (' + records.length + ')';
+    document.getElementById('modal-title').textContent = 'Review nomination group (' + activeRecords.length + ')';
     document.getElementById('modal-subtitle').textContent = 'TOYP ' + (window.__ACTIVE_AWARD_CYCLE__?.year || '') + ' · ' + (group.category || 'Unspecified category');
     document.getElementById('modal-data').innerHTML =
         '<button class="view-btn back-to-groups-btn" style="margin-bottom:12px;">' +
@@ -3055,11 +3055,16 @@ async function showNomineeGroupDetail(groupIndex) {
         '<div style="padding:12px;background:var(--bg-slate);border-radius:8px;margin-bottom:14px;">' +
         '<strong>' + escapeHTML(group.matchConfidence || 'Suggested match') + '</strong>' +
         '<p style="font-size:12px;color:var(--text-muted);margin:8px 0 0;">' +
-        escapeHTML(group.matchReason || '') + '. This is only a suggestion. Review every record carefully; similar names do not prove identity.</p>' +
-        '<p style="font-size:12px;margin:8px 0 0;">Merge and bulk nominee identity changes are disabled. Duplicate suggestions are review-only until the audited database migration is approved and activated. No records have been changed.</p></div>' +
-        '<div class="table-responsive"><table style="width:100%;min-width:900px;border-collapse:collapse;text-align:left;">' +
-        '<thead><tr style="font-size:11px;color:var(--text-muted);"><th style="padding:10px;">ID</th><th style="padding:10px;">NOMINEE</th>' +
-        '<th style="padding:10px;">EMAIL</th><th style="padding:10px;">PHONE</th><th style="padding:10px;">STATUS</th><th style="padding:10px;">SUBMITTED</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+        escapeHTML(group.matchReason || '') + '. Similar names do not prove identity. Confirm the same person before linking records. Only unmerged records from this award cycle and category are offered.</p></div>' +
+        (activeRecords.length > 1 ? '<div class="table-responsive"><table style="width:100%;min-width:1000px;border-collapse:collapse;text-align:left;">' +
+        '<thead><tr style="font-size:11px;color:var(--text-muted);"><th style="padding:10px;">ROLE</th><th style="padding:10px;">ID</th><th style="padding:10px;">NOMINEE</th>' +
+        '<th style="padding:10px;">EMAIL</th><th style="padding:10px;">PHONE</th><th style="padding:10px;">STATUS</th><th style="padding:10px;">SUBMITTED</th><th style="padding:10px;">LINK AS DUPLICATE</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+        '<div style="margin-top:14px;"><label for="nomination-merge-reason" style="display:block;font-weight:600;margin-bottom:6px;">Reason for merge (required)</label>' +
+        '<textarea id="nomination-merge-reason" rows="3" maxlength="1000" placeholder="Explain why these nominations belong to the same person (at least 10 characters)." style="width:100%;padding:10px;border:1px solid var(--border-color);border-radius:8px;"></textarea>' +
+        '<p style="font-size:12px;color:var(--text-muted);margin:6px 0;">Original nomination records are retained. This action creates an audited link; it does not delete submissions or votes. Up to 50 duplicate records per action.</p>' +
+        '<button class="btn-primary execute-nomination-merge-btn" type="button" style="margin-top:10px;"><i class="bx bx-git-merge"></i> Merge selected nominations</button></div>' :
+        '<p style="padding:14px;color:var(--text-muted);">There are no two unmerged records available in this group to merge.</p>') +
+        '<div style="margin-top:14px;"><button class="btn-secondary close-modal" type="button">Close</button></div>';
     document.getElementById('detailsModal').style.display = 'flex';
 }
 // Legacy merge functions are intentionally retained but are not exposed or callable from the UI.
@@ -3381,12 +3386,7 @@ if (e.target.classList.contains('view-nominee-finalist') || e.target.closest('.v
             return;
         }
 
-        // Legacy merge controls are blocked. Keep their implementation for possible restoration.
-        if (e.target.closest('.manual-merge-btn, #execute-manual-merge-btn, .merge-group-btn, .remove-variant-btn')) {
-            e.preventDefault();
-            alert('Merge actions are disabled. All nomination records must remain unchanged.');
-            return;
-        }
+        // Obsolete name-overwrite merge controls are not rendered; only the audited merge workflow above is supported.
 
         // Legacy name-overwrite merge implementation removed; only audited RPC merge is supported.
         // ---- SEND TO SINGLE WHATSAPP NUMBER (popup) ----
