@@ -3038,13 +3038,13 @@ async function showNomineeGroupDetail(groupIndex) {
         const id = Number(record.id);
         return '<tr>' +
             '<td style="padding:10px;border-bottom:1px solid var(--bg-slate);"><label style="display:flex;align-items:center;gap:7px;"><input type="radio" name="merge-primary-choice" value="' + id + '"' + (index === 0 ? ' checked' : '') + '> Primary</label></td>' +
+            '<td style="padding:10px;border-bottom:1px solid var(--bg-slate);"><label style="display:flex;align-items:center;gap:7px;"><input type="checkbox" class="merge-duplicate-choice" value="' + id + '"' + (index === 0 ? ' disabled' : '') + '> Duplicate</label></td>' +
             '<td style="padding:10px;border-bottom:1px solid var(--bg-slate);">' + escapeHTML(id) + '</td>' +
             '<td style="padding:10px;border-bottom:1px solid var(--bg-slate);">' + escapeHTML(record.nominee_name || '—') + '</td>' +
             '<td style="padding:10px;border-bottom:1px solid var(--bg-slate);">' + escapeHTML(normalizeNomineeEmail(record) || '—') + '</td>' +
             '<td style="padding:10px;border-bottom:1px solid var(--bg-slate);">' + escapeHTML(phones.join(', ') || '—') + '</td>' +
             '<td style="padding:10px;border-bottom:1px solid var(--bg-slate);">' + escapeHTML(record.status || '—') + '</td>' +
-            '<td style="padding:10px;border-bottom:1px solid var(--bg-slate);">' + escapeHTML(date) + '</td>' +
-            '<td style="padding:10px;border-bottom:1px solid var(--bg-slate);"><label style="display:flex;align-items:center;gap:7px;"><input type="checkbox" class="merge-duplicate-choice" value="' + id + '"> Duplicate</label></td></tr>';
+            '<td style="padding:10px;border-bottom:1px solid var(--bg-slate);">' + escapeHTML(date) + '</td></tr>';
     }).join('');
     document.getElementById('modal-title').textContent = 'Review nomination group (' + activeRecords.length + ')';
     document.getElementById('modal-subtitle').textContent = 'TOYP ' + (window.__ACTIVE_AWARD_CYCLE__?.year || '') + ' · ' + (group.category || 'Unspecified category');
@@ -3056,15 +3056,38 @@ async function showNomineeGroupDetail(groupIndex) {
         '<strong>' + escapeHTML(group.matchConfidence || 'Suggested match') + '</strong>' +
         '<p style="font-size:12px;color:var(--text-muted);margin:8px 0 0;">' +
         escapeHTML(group.matchReason || '') + '. Similar names do not prove identity. Confirm the same person before linking records. Only unmerged records from this award cycle and category are offered.</p></div>' +
-        (activeRecords.length > 1 ? '<div class="table-responsive"><table style="width:100%;min-width:1000px;border-collapse:collapse;text-align:left;">' +
-        '<thead><tr style="font-size:11px;color:var(--text-muted);"><th style="padding:10px;">ROLE</th><th style="padding:10px;">ID</th><th style="padding:10px;">NOMINEE</th>' +
-        '<th style="padding:10px;">EMAIL</th><th style="padding:10px;">PHONE</th><th style="padding:10px;">STATUS</th><th style="padding:10px;">SUBMITTED</th><th style="padding:10px;">LINK AS DUPLICATE</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+        (activeRecords.length > 1 ? '<div style="display:flex;justify-content:flex-end;margin-bottom:10px;"><button class="btn-secondary select-other-duplicates-btn" type="button"><i class="bx bx-check-double"></i> Select all other records as duplicates</button></div>' +
+        '<div class="table-responsive"><table style="width:100%;min-width:1000px;border-collapse:collapse;text-align:left;">' +
+        '<thead><tr style="font-size:11px;color:var(--text-muted);"><th style="padding:10px;">PRIMARY</th><th style="padding:10px;">DUPLICATE</th><th style="padding:10px;">ID</th><th style="padding:10px;">NOMINEE</th>' +
+        '<th style="padding:10px;">EMAIL</th><th style="padding:10px;">PHONE</th><th style="padding:10px;">STATUS</th><th style="padding:10px;">SUBMITTED</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
         '<div style="margin-top:14px;"><label for="nomination-merge-reason" style="display:block;font-weight:600;margin-bottom:6px;">Reason for merge (required)</label>' +
         '<textarea id="nomination-merge-reason" rows="3" maxlength="1000" placeholder="Explain why these nominations belong to the same person (at least 10 characters)." style="width:100%;padding:10px;border:1px solid var(--border-color);border-radius:8px;"></textarea>' +
         '<p style="font-size:12px;color:var(--text-muted);margin:6px 0;">Original nomination records are retained. This action creates an audited link; it does not delete submissions or votes. Up to 50 duplicate records per action.</p>' +
         '<button class="btn-primary execute-nomination-merge-btn" type="button" style="margin-top:10px;"><i class="bx bx-git-merge"></i> Merge selected nominations</button></div>' :
         '<p style="padding:14px;color:var(--text-muted);">There are no two unmerged records available in this group to merge.</p>') +
         '<div style="margin-top:14px;"><button class="btn-secondary close-modal" type="button">Close</button></div>';
+
+    const modalData = document.getElementById('modal-data');
+    const syncPrimaryAndDuplicates = () => {
+        const selectedPrimary = modalData.querySelector('input[name="merge-primary-choice"]:checked');
+        const primaryId = selectedPrimary?.value;
+        modalData.querySelectorAll('.merge-duplicate-choice').forEach(checkbox => {
+            const isPrimary = checkbox.value === primaryId;
+            if (isPrimary) checkbox.checked = false;
+            checkbox.disabled = isPrimary;
+        });
+    };
+    modalData.querySelectorAll('input[name="merge-primary-choice"]').forEach(radio => {
+        radio.addEventListener('change', syncPrimaryAndDuplicates);
+    });
+    modalData.querySelector('.select-other-duplicates-btn')?.addEventListener('click', () => {
+        syncPrimaryAndDuplicates();
+        const primaryId = modalData.querySelector('input[name="merge-primary-choice"]:checked')?.value;
+        modalData.querySelectorAll('.merge-duplicate-choice').forEach(checkbox => {
+            checkbox.checked = checkbox.value !== primaryId;
+        });
+    });
+    syncPrimaryAndDuplicates();
     document.getElementById('detailsModal').style.display = 'flex';
 }
 // Legacy merge functions are intentionally retained but are not exposed or callable from the UI.
